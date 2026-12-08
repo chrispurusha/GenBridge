@@ -837,8 +837,6 @@ static void gb_sync_instrument(void * user) {
 
 static void gb_panel_frame(void * user, int pixelWidth, int pixelHeight) {
     (void)user;
-    // SynthLib synthlibUpdate notes §7 - the panel draws no SynthLib dialogs, so the system's show the answer
-    synthlib_update_use_native_dialogs();
     synthlib_update_tick("GenBridge", "chrispurusha/GenBridge", GB_VERSION_STRING, SYNTHLIB_IS_RELEASE_BUILD, __DATE__ " " __TIME__);
     gb_draw_frame(pixelWidth, pixelHeight);
 }

@@ -39,7 +39,15 @@
 #include "synthlibTypes.h"
 #include "utilsGraphics.h"
 #include "contextMenu.h"
+#include "menuBar.h"
+#include "alertDialog.h"
+#include "synthlibUpdate.h"
+#include "synthlibVersion.h"
 #include "synthlibTypes.h"
+
+#ifndef GB_VERSION_STRING
+#define GB_VERSION_STRING    "0.1.0"
+#endif
 
 #define FONT_PATH            "/System/Library/Fonts/Supplemental/Arial.ttf"
 #define FONT_PRELOAD_SIZE    (16.0)
@@ -162,7 +170,7 @@ void gb_draw_set_status_slot(int slot) {
 }
 
 // notes §3
-#define ROW_TOP     (56.0)
+#define ROW_TOP     (GB_MENU_BAR_H + 56.0)
 #define ROW_STEP    (36.0)
 
 // notes §4
@@ -577,6 +585,36 @@ void gb_draw_set_values(double device, double rate, double frames, double trim,
     gFirst    = firstChannel;
 }
 
+// ---- the menu bar ----
+static void action_check_for_updates(int index) {
+    (void)index;
+    synthlib_update_check_now();
+}
+
+static void action_about(int index) {
+    (void)index;
+    synthlib_set_app_info(GB_VERSION_STRING, __DATE__ " " __TIME__);
+    show_alert("About", synthlib_about_text("GenBridge"));
+}
+
+static void open_help_menu(tCoord anchor) {
+    static tMenuItem items[3];
+
+    items[0] = (tMenuItem){"Check for Updates...", (tRgb)RGB_GREY_3, action_check_for_updates, 0, NULL, 0, 0.0, NULL};
+    items[1] = (tMenuItem){"About GenBridge...", (tRgb)RGB_GREY_3, action_about, 0, NULL, 0, 0.0, NULL};
+    items[2] = (tMenuItem){NULL, (tRgb)RGB_BLACK, NULL, 0, NULL, 0, 0.0, NULL};
+    open_context_menu(anchor, items, 0, 0.0);
+}
+
+static const tMenuBarItem gMenuBar[] = {
+    {"Help", open_help_menu},
+    {NULL,   NULL          },
+};
+
+static tRectangle menu_bar_rect(void) {
+    return (tRectangle){{0.0, 0.0}, {GB_CANVAS_W, GB_MENU_BAR_H}};
+}
+
 void gb_draw_init(void) {
     render_backend_init();
 
@@ -821,7 +859,7 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
     }
     // ---- header ----
     set_rgb_colour((tRgb){0.95, 0.95, 0.97});
-    render_text(mainArea, (tRectangle){{20.0, 18.0}, {0.0, 20.0}}, "GenBridge");
+    render_text(mainArea, (tRectangle){{20.0, GB_MENU_BAR_H + 18.0}, {0.0, 20.0}}, "GenBridge");
 
     if (!gInstrument && gAlign.aligning) {
         set_rgb_colour((gAlign.status.state == eGbAlignAligned) ? (tRgb){0.45, 0.75, 0.50}
@@ -868,7 +906,7 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
                     ? "not capturing - device unavailable"
                     : "no device selected"));
     }
-    render_text(mainArea, (tRectangle){{20.0, 38.0}, {0.0, 11.0}}, buffer);
+    render_text(mainArea, (tRectangle){{20.0, GB_MENU_BAR_H + 38.0}, {0.0, 11.0}}, buffer);
 
     // notes §17
     if (gInstrument) {
@@ -1098,8 +1136,11 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
 
     // An aligning instance runs no bridge, so its figures would describe nothing
     if (!gInstrument && gAlign.aligning) {
+        render_menu_bar(gMenuBar, menu_bar_rect());
+        update_menu_bar_hover(gMenuBar, menu_bar_rect());
         update_context_menu_hover();
         render_context_menu();
+        render_alert_dialog();
         render_backend_flush();
         return;
     }
@@ -1200,8 +1241,11 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
     }
     // LAST, so it draws over everything - and the hover update goes here rather than in the click
     // path because the highlight has to follow the pointer while no button is down.
+    render_menu_bar(gMenuBar, menu_bar_rect());
+    update_menu_bar_hover(gMenuBar, menu_bar_rect());
     update_context_menu_hover();
     render_context_menu();
+    render_alert_dialog();
 
     render_backend_flush();
 }
@@ -1238,6 +1282,13 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
     };
 
     request->which = eGbEditNone;
+
+    // A dialog is modal: every click is its own while it is up
+    if (alert_dialog_active()) {
+        handle_alert_dialog_mouse_down((tCoord){x, y});
+        handle_alert_dialog_click((tCoord){x, y});
+        return false;
+    }
 
     // THE MENU GETS FIRST REFUSAL, and a click anywhere while it is open belongs to it - either
     // choosing an item or dismissing it. Letting the click fall through to the rows underneath would
@@ -1297,6 +1348,9 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
             }
             return true;
         }
+        return false;
+    }
+    if (handle_menu_bar_click(gMenuBar, menu_bar_rect(), (tCoord){x, y})) {
         return false;
     }
     // The VALUE between the arrows opens a menu; the arrows themselves still step. Both reach the

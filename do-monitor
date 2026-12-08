@@ -30,6 +30,7 @@ done
 APP_NAME="GenBridge Monitor"
 EXE_NAME="GenBridgeMonitor"
 BUNDLE_ID="com.chrispurusha.genbridge.monitor"
+GENBRIDGE_VERSION="${GENBRIDGE_VERSION:-$(git -C "${0:a:h}" describe --tags --always --dirty 2>/dev/null | sed "s/^[Vv]//")}"   # a development build: the last tag and the commits since
 GENBRIDGE_VERSION="${GENBRIDGE_VERSION:-0.1.0}"
 OUT_DIR="${GENBRIDGE_PLUGIN_OUT_DIR:-$HERE/build}"
 INSTALL_DIR="${GENBRIDGE_MONITOR_INSTALL:-/Applications}"

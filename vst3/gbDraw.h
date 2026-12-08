@@ -37,7 +37,8 @@ extern "C" {
 
 // notes §1
 #define GB_CANVAS_W    (520.0)
-#define GB_CANVAS_H    (592.0)
+#define GB_MENU_BAR_H  (20.0)     // the in-window menu bar, as the AllAlike plug-ins have
+#define GB_CANVAS_H    (612.0)
 
 // A click landed on a control that the HOST must be told about, because these are VST3 parameters
 // and changing one behind the host's back would leave its automation and its saved state wrong.

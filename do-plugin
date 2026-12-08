@@ -75,6 +75,7 @@ PLUGIN_NAME="GenBridge"
 
 # THE VERSION THE BUNDLES AND THE HOST BOTH REPORT. do-release overrides it from the tag; the default is
 # for an ordinary developer build.
+GENBRIDGE_VERSION="${GENBRIDGE_VERSION:-$(git -C "${0:a:h}" describe --tags --always --dirty 2>/dev/null | sed "s/^[Vv]//")}"   # a development build: the last tag and the commits since
 GENBRIDGE_VERSION="${GENBRIDGE_VERSION:-0.1.0}"
 
 # The Audio Unit wants the same version as a number, 0xMMMMmmbb. Worked out HERE and passed to the
