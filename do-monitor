@@ -53,6 +53,8 @@ OBJC_SOURCES=(
 
 WARNFLAGS=(-Wall -Wextra)
 DEFS=(-DGM_VERSION_STRING="\"$GENBRIDGE_VERSION\"")
+# A release build (do-release sets SYNTHLIB_RELEASE_BUILD) checks weekly for a newer release - SynthLib synthlibUpdate notes §2
+if [ -n "${SYNTHLIB_RELEASE_BUILD:-}" ]; then DEFS+=(-DSYNTHLIB_RELEASE_BUILD=1); fi
 INCLUDES=(-I"$HERE/monitor" -I"$HERE/poc" -I"$SL/src" -I"$SL/audio" -I"$SL/plugin"
           -I"$SL/ThirdParty/glfw/include" -I"$SL/ThirdParty/freetype/include")
 ARCHS=(-arch arm64 -arch x86_64)

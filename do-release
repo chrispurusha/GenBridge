@@ -192,7 +192,7 @@ echo "==> clean build, universal"
 # developer build and wrong here: cutting a release would silently replace the
 # copies you have been testing with, at a version you have not checked yet.
 # --no-install keeps the two apart, and naming an output directory does too.
-if ! GENBRIDGE_VERSION="$VERSION_CLEAN" \
+if ! SYNTHLIB_RELEASE_BUILD=1 GENBRIDGE_VERSION="$VERSION_CLEAN" \
      GENBRIDGE_PLUGIN_OUT_DIR="$DERIVED" \
      ./do-plugin --no-install >/dev/null; then
     echo "error: the plug-in build failed - run ./do-plugin on its own for the reason" >&2
@@ -201,7 +201,7 @@ if ! GENBRIDGE_VERSION="$VERSION_CLEAN" \
 fi
 
 # The monitor app, the same way: its own build, never installed by a release.
-if ! GENBRIDGE_VERSION="$VERSION_CLEAN" \
+if ! SYNTHLIB_RELEASE_BUILD=1 GENBRIDGE_VERSION="$VERSION_CLEAN" \
      GENBRIDGE_PLUGIN_OUT_DIR="$DERIVED" \
      ./do-monitor --no-install >/dev/null; then
     echo "error: the monitor app build failed - run ./do-monitor on its own for the reason" >&2

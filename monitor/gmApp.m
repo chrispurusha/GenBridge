@@ -24,6 +24,7 @@
 #import <AudioToolbox/AUCocoaUIView.h>
 
 #include "gmDraw.h"
+#include "synthlibUpdate.h"
 #include "synthlibVersion.h"
 #include "gmEngine.h"
 #include "gmInsert.h"
@@ -140,6 +141,9 @@ static bool panel_paused(void * user) {
 
 static void panel_frame(void * user, int pixelWidth, int pixelHeight) {
     (void)user;
+    // SynthLib synthlibUpdate notes §7 - answers in the system's dialogs
+    synthlib_update_use_native_dialogs();
+    synthlib_update_tick("GenBridge Monitor", "chrispurusha/GenBridge", GM_VERSION_STRING, SYNTHLIB_IS_RELEASE_BUILD, __DATE__ " " __TIME__);
     gm_draw_frame(&gConfig, gRunning, gDisplayPaused, pixelWidth, pixelHeight);
 }
 
@@ -192,6 +196,11 @@ static const tSynthLibPanel gPanel = {
 @end
 
 @implementation GmAppDelegate
+
+- (void)checkForUpdates:(id)sender {
+    (void)sender;
+    synthlib_update_check_now();
+}
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
@@ -248,6 +257,7 @@ static void build_menu(void) {
 
     [bar addItem:appItem];
     [appMenu addItemWithTitle:about action:nil keyEquivalent:@""];
+    [appMenu addItemWithTitle:@"Check for Updates..." action:@selector(checkForUpdates:) keyEquivalent:@""];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"Hide GenBridge Monitor" action:@selector(hide:) keyEquivalent:@"h"];
     [appMenu addItem:[NSMenuItem separatorItem]];

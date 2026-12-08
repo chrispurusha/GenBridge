@@ -143,6 +143,8 @@ WARNFLAGS=(-Wall -Wextra)
 # AN ARRAY, not a string: the version define carries its own quotes through to clang, which survives a
 # string only until the first word split.
 DEFS=(-DGB_VERSION_STRING="\"$GENBRIDGE_VERSION\"" -DGB_AU_VERSION=$AU_VERSION)
+# A release build (do-release sets SYNTHLIB_RELEASE_BUILD) checks weekly for a newer release - SynthLib synthlibUpdate notes §2
+if [ -n "${SYNTHLIB_RELEASE_BUILD:-}" ]; then DEFS+=(-DSYNTHLIB_RELEASE_BUILD=1); fi
 
 # glfw is here for its HEADERS ONLY - SynthLib's key and mouse constants come from them - so the library
 # is never linked. freetype is a real dependency, taken static so each bundle stays self-contained.
