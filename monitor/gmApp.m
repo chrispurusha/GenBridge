@@ -256,8 +256,8 @@ static void build_menu(void) {
     NSString *   about   = [NSString stringWithFormat:@"GenBridge Monitor %s", GM_VERSION_STRING];
 
     [bar addItem:appItem];
-    [appMenu addItemWithTitle:about action:nil keyEquivalent:@""];
     [appMenu addItemWithTitle:@"Check for Updates..." action:@selector(checkForUpdates:) keyEquivalent:@""];
+    [appMenu addItemWithTitle:about action:nil keyEquivalent:@""];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"Hide GenBridge Monitor" action:@selector(hide:) keyEquivalent:@"h"];
     [appMenu addItem:[NSMenuItem separatorItem]];
