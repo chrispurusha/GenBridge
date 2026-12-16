@@ -215,12 +215,7 @@ bool gb_parse_state(tGbBridge * self, const char * blob, size_t length) {
 
         if (line_key(&line, "midi=", &value, &valueLen)) {
             copy_field(scratch, sizeof(scratch), value, valueLen);
-
-            int slot = gb_midi_slot_for_name(scratch);
-
-            if (slot >= 0) {
-                atomic_store(&self->midiDestination, slot);
-            }
+            gb_restore_midi_destination(self, scratch);     // gbBridge notes §76
         } else if (line_key(&line, "midich=", &value, &valueLen)) {
             copy_field(scratch, sizeof(scratch), value, valueLen);
             atomic_store(&self->midiChannel, atoi(scratch));

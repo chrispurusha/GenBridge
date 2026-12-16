@@ -31,8 +31,8 @@
 #include <mach/mach_time.h>
 
 // notes §2
-#include "../vst3/gbStatus.h"
-#include "../vst3/gbDraw.h"   // GB_CANVAS_W/H - the aspect the editor size must match
+#include "../plugin/gbStatus.h"
+#include "../plugin/gbDraw.h"   // GB_CANVAS_W/H - the aspect the editor size must match
 #include <CoreMIDI/CoreMIDI.h>
 #include <dlfcn.h>
 #include <unistd.h>
@@ -874,6 +874,166 @@ static void shared_device_test(IPluginFactory * factory, const TUID processorCid
     compB->terminate();
     compA->release();
     compB->release();
+}
+
+// notes §50 - AN ABSENT SAVED DESTINATION IS WAITED FOR, never replaced by the first port. Needs no
+// hardware: the name restored is one nothing has, and the port is created under it afterwards.
+static uint32_t          gLateCount;
+static const char *const kLateSinkName = "GenBridge Check Late Sink";
+
+static void late_sink_read(const MIDIPacketList * list, void *, void *) {
+    const MIDIPacket * packet = &list->packet[0];
+
+    for (uint32_t i = 0; i < list->numPackets; i++) {
+        gLateCount += packet->length;
+        packet      = MIDIPacketNext(packet);
+    }
+}
+
+static void process_with_events(IAudioProcessor * ip, IEventList * events) {
+    float           l[128] = {0};
+    float           r[128] = {0};
+    float *         ch[2]  = {l, r};
+    ProcessData     data;
+    AudioBusBuffers bus;
+
+    memset(&data, 0, sizeof(data));
+    memset(&bus, 0, sizeof(bus));
+    bus.numChannels         = 2;
+    bus.channelBuffers32    = ch;
+    data.numSamples         = 128;
+    data.numOutputs         = 1;
+    data.outputs            = &bus;
+    data.symbolicSampleSize = kSample32;
+    data.processMode        = kRealtime;
+    data.inputEvents        = events;     // and NO parameter changes: nothing but the restore chooses
+    ip->process(data);
+}
+
+static bool status_waiting_for(const char * name) {
+    if (gStatusFn == nullptr) {
+        return false;
+    }
+
+    for (uint32_t slot = 0; slot < GB_STATUS_SLOTS; slot++) {
+        tGbStatus * status = gStatusFn(slot);
+
+        if (  (status != nullptr) && (atomic_load(&status->waitingForMidi) != 0)
+           && (strcmp(status->waitingMidiName, name) == 0)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void midi_absent_test(IPluginFactory * factory, IPluginFactory2 * factory2, FUnknown * hostApp) {
+    printf("\nMIDI out, saved destination absent: wait for it by name\n");
+
+    TUID              instCid;
+    bool              found = false;
+
+    memset(instCid, 0, sizeof(instCid));
+
+    for (int32 i = 0; (factory2 != nullptr) && (i < factory->countClasses()); i++) {
+        PClassInfo2 info;
+
+        if (  (factory2->getClassInfo2(i, &info) == kResultOk)
+           && (strcmp(info.category, kVstAudioEffectClass) == 0)
+           && (strstr(info.subCategories, "Instrument") != nullptr)) {
+            memcpy(instCid, info.cid, sizeof(TUID));
+            found = true;
+            break;
+        }
+    }
+
+    IComponent *      inst  = nullptr;
+
+    if (found) {
+        factory->createInstance(instCid, IComponent::iid, (void **)&inst);
+    }
+    check("instrument instantiates for the absent-destination test", inst != nullptr);
+
+    if (inst == nullptr) {
+        return;
+    }
+    inst->initialize(hostApp);
+
+    MemStream         saved;
+
+    saved.buf = std::string("GENBRIDGE3\n") + "midi=" + kLateSinkName + "\n" + "midich=0\n";
+    check("instrument accepts a state naming an absent destination", inst->setState(&saved) == kResultOk);
+
+    if (gStatusFn != nullptr) {
+        check("the panel says it is waiting for that name", status_waiting_for(kLateSinkName));
+    }
+    MemStream         resaved;
+
+    inst->getState(&resaved);
+    check("a save while waiting keeps the awaited name",
+          resaved.buf.find(std::string("midi=") + kLateSinkName + "\n") != std::string::npos);
+
+    IAudioProcessor * ip = nullptr;
+
+    inst->queryInterface(IAudioProcessor::iid, (void **)&ip);
+
+    if (ip != nullptr) {
+        ProcessSetup    setup;
+
+        memset(&setup, 0, sizeof(setup));
+        setup.processMode        = kRealtime;
+        setup.symbolicSampleSize = kSample32;
+        setup.maxSamplesPerBlock = 128;
+        setup.sampleRate         = 48000.0;
+        ip->setupProcessing(setup);
+        inst->activateBus(kEvent, kInput, 0, true);
+        inst->activateBus(kAudio, kOutput, 0, true);
+        inst->setActive(true);
+        ip->setProcessing(true);
+
+        OneNote         on(true, 61, 0.8f);
+        OneNote         off(false, 61, 0.0f);
+
+        gSinkCount               = 0;
+        process_with_events(ip, &on);
+        process_with_events(ip, &off);
+        usleep(200000);
+        check("while absent, nothing reaches our other sink", gSinkCount == 0);
+
+        MIDIEndpointRef late = 0;
+        CFStringRef     name = CFStringCreateWithCString(nullptr, kLateSinkName, kCFStringEncodingUTF8);
+
+        if ((gSinkClient != 0) && (MIDIDestinationCreate(gSinkClient, name, late_sink_read, nullptr, &late) == noErr)) {
+            gLateCount = 0;
+
+            // The worker looks once a second; give it three.
+            for (int tries = 0; (tries < 30) && (gLateCount == 0); tries++) {
+                usleep(100000);
+
+                if ((tries % 5) == 4) {
+                    process_with_events(ip, &on);
+                    process_with_events(ip, &off);
+                }
+            }
+
+            printf("    bytes at the late sink once it exists: %u\n", gLateCount);
+            check("the awaited destination is adopted when it appears", gLateCount >= 3);
+
+            if (gStatusFn != nullptr) {
+                check("and the panel stops waiting", !status_waiting_for(kLateSinkName));
+            }
+            MIDIEndpointDispose(late);
+        } else {
+            printf("    could not create the late sink; adoption skipped\n");
+        }
+        CFRelease(name);
+
+        ip->setProcessing(false);
+        inst->setActive(false);
+        ip->release();
+    }
+    inst->terminate();
+    inst->release();
 }
 
 static void midi_out_test(IPluginFactory * factory, IPluginFactory2 * factory2, FUnknown * hostApp) {
@@ -1832,6 +1992,7 @@ int main(int argc, char ** argv) {
 
     // Needs no hardware, so it always runs - see midi_out_test().
     midi_out_test(factory, factory2, &hostApp);
+    midi_absent_test(factory, factory2, &hostApp);
 
     // notes §30
     if ((playDevice != nullptr) && (playMidi != nullptr)) {

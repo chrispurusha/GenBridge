@@ -50,6 +50,7 @@ enum {
     kParamSource,        // instrument only: capture from a DEVICE, or from the host's own input
     kParamExtraLatency,  // BOTH variants, registered at GB_EXTRA_LATENCY_INDEX - notes §5
     kParamRole,          // capture a device, or align a recording - notes §6
+    kParamBypass,        // BOTH variants, the host's bypass button, registered last - notes §7
     kParamCount
 };
 
@@ -64,6 +65,10 @@ enum {
 #define GB_ROLE_INDEX                (7)
 #define GB_ROLE_CAPTURE              (0)
 #define GB_ROLE_ALIGN                (1)
+
+// notes §7 - the last registration index of each variant
+#define GB_BYPASS_INDEX(instrument)  ((instrument) ? ((int32_t)kParamCount - 1) \
+                                                   : ((int32_t)kParamCount - 1 - GB_PARAMS_INSTRUMENT_ONLY))
 
 #define GB_CHANNELS                  (2)
 

@@ -97,3 +97,22 @@ only stopped rendering the bridge, so a listener given the Helix as its Device s
 GenBridges then shared the Helix, and the shared-device rule (neither may set a buffer another client
 is using) pinned both at a stale 512. gb_reconfigure() now closes and opens nothing in the Align role,
 like host input; the Device slot is kept for a return to Capture.
+
+## 7. `kParamBypass`
+
+THE HOST'S BYPASS, HANDED TO US (2026-12-16). Flagged `SYNTHLIB_PARAM_BYPASS`, which the VST3
+wrapper reports as `kIsBypass`, so a host's bypass button drives this parameter instead of the
+host deciding on its own what a bypassed bridge sounds like. On both variants, and registered
+LAST on each (`GB_BYPASS_INDEX`) - after the role on the effect, after the test note's
+neighbours on the instrument - so no existing registration index moves. Its id is new and at the
+end of the enum, so nothing saved changes meaning; it is NO_SAVE like everything else here, the
+host keeps its own bypass state.
+
+What it does, all in gbPlugin.c: the bridge still renders - into scratch, so the ring keeps
+draining and the drift loop keeps its lock, and un-bypassing is instant rather than a resync -
+and its output is thrown away. The effect hands its input on; the instrument is silent and sends
+no note-ons, poly pressure or controllers. Note-offs still go, so a note held when the bypass
+was pressed does not hang on the hardware.
+
+An Audio Unit host bypasses an effect through `kAudioUnitProperty_BypassEffect`, which the
+wrapper handles by itself; the parameter is there too, and either one bypasses.

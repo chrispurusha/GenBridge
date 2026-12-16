@@ -87,7 +87,8 @@ bool gb_param_info(int32_t index, bool instrument, tGbParamInfo * out) {
 
     // notes §5, §6 - a registration index, not an id: the extra latency and the role sit between the
     // shared and the instrument-only entries, their ids after them all
-    int32_t which = (index == GB_EXTRA_LATENCY_INDEX) ? (int32_t)kParamExtraLatency
+    int32_t which = (index == GB_BYPASS_INDEX(instrument)) ? (int32_t)kParamBypass
+                    : (index == GB_EXTRA_LATENCY_INDEX) ? (int32_t)kParamExtraLatency
                     : (index == GB_ROLE_INDEX) ? (int32_t)kParamRole
                     : ((index > GB_ROLE_INDEX) ? (index - 2) : index);
 
@@ -147,6 +148,13 @@ bool gb_param_info(int32_t index, bool instrument, tGbParamInfo * out) {
             out->stepCount         = 1;
             out->list              = true;
             out->automatable       = !instrument; // the instrument always captures
+            return true;
+
+        case kParamBypass:
+            out->id                = kParamBypass;
+            name_it(out, "Bypass", "Bypass", NULL);
+            out->stepCount         = 1;
+            out->list              = true;
             return true;
 
         default:
@@ -279,6 +287,10 @@ bool gb_param_text(uint32_t id, double normalized, char * out, unsigned long len
 
         case kParamRole:
             snprintf(out, len, "%s", (normalized < 0.5) ? "Capture" : "Align recording");
+            return true;
+
+        case kParamBypass:
+            snprintf(out, len, "%s", (normalized < 0.5) ? "Off" : "On");
             return true;
 
         case kParamTestNote:

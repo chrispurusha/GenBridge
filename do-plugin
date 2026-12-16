@@ -16,7 +16,7 @@
 # ONE SOURCE LIST, TWO WRAPPERS. Everything above the FORMAT-SPECIFIC heading is GenBridge itself and
 # is compiled ONCE and linked into both; below it is only what differs between a VST3 and an Audio
 # Unit - and all of THAT is SynthLib's, in SynthLib/plugin/. GenBridge's own part of the plug-in layer
-# is vst3/gbPlugin.c, which describes the bridge to both.
+# is plugin/gbPlugin.c, which describes the bridge to both.
 #
 # THE AUDIO UNIT NEEDS NO SDK. Only the VST3 half wants ~/Documents/vst3sdk (or $VST3_SDK), so
 # `./do-plugin au` works on a machine that has never downloaded it.
@@ -84,7 +84,7 @@ VERSION_CORE="${GENBRIDGE_VERSION%%-*}"
 VERSION_PARTS=(${(s:.:)VERSION_CORE})
 AU_VERSION=$(( (${VERSION_PARTS[1]:-0} << 16) | (${VERSION_PARTS[2]:-0} << 8) | ${VERSION_PARTS[3]:-0} ))
 
-# THESE MUST MATCH vst3/gbPlugin.c - the codes, and the bundle identifier especially: the wrapper looks
+# THESE MUST MATCH plugin/gbPlugin.c - the codes, and the bundle identifier especially: the wrapper looks
 # its own bundle up by it to tell a host where the editor's view class lives, so a mismatch is a
 # plug-in that loads, works, and has no editor.
 AU_MANUFACTURER="CPur"
@@ -118,20 +118,20 @@ FREETYPE_LIB="$SL/build/libfreetype.a"
 # ------------------------------------------------------------------------------------------------
 
 # poc/ is the bridge core, shared with the command line tool - deliberately NOT genbridge.c or
-# selftest.c, which are the CLI and its harness. vst3/ is everything else: the bridge's behaviour, its
+# selftest.c, which are the CLI and its harness. plugin/ is everything else: the bridge's behaviour, its
 # saved format, its parameters, its panel, and gbPlugin.c describing all of it to the wrappers.
 SOURCES=(
     "$HERE/poc/resampler.c"
     "$HERE/poc/drift.c"
-    "$HERE/vst3/gbParams.c"
-    "$HERE/vst3/gbBridge.c"
-    "$HERE/vst3/gbMeasure.c"
-    "$HERE/vst3/gbState.c"
-    "$HERE/vst3/gbStatus.c"
-    "$HERE/vst3/gbMidi.c"
-    "$HERE/vst3/gbAlign.c"
-    "$HERE/vst3/gbDraw.c"
-    "$HERE/vst3/gbPlugin.c"
+    "$HERE/plugin/gbParams.c"
+    "$HERE/plugin/gbBridge.c"
+    "$HERE/plugin/gbMeasure.c"
+    "$HERE/plugin/gbState.c"
+    "$HERE/plugin/gbStatus.c"
+    "$HERE/plugin/gbMidi.c"
+    "$HERE/plugin/gbAlign.c"
+    "$HERE/plugin/gbDraw.c"
+    "$HERE/plugin/gbPlugin.c"
 )
 
 # ------------------------------------------------------------------------------------------------
@@ -149,7 +149,7 @@ if [ -n "${SYNTHLIB_RELEASE_BUILD:-}" ]; then DEFS+=(-DSYNTHLIB_RELEASE_BUILD=1)
 
 # glfw is here for its HEADERS ONLY - SynthLib's key and mouse constants come from them - so the library
 # is never linked. freetype is a real dependency, taken static so each bundle stays self-contained.
-INCLUDES=(-I"$HERE/poc" -I"$HERE/vst3" -I"$SL/src" -I"$SL/audio" -I"$SL/plugin"
+INCLUDES=(-I"$HERE/poc" -I"$HERE/plugin" -I"$SL/src" -I"$SL/audio" -I"$SL/plugin"
           -I"$SL/ThirdParty/glfw/include" -I"$SL/ThirdParty/freetype/include")
 
 ARCHS=(-arch arm64 -arch x86_64)

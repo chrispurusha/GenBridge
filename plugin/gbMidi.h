@@ -53,6 +53,13 @@ int      gb_midi_slot_for_name(const char * name);
 // takes locks in a system framework.
 void     gb_midi_invalidate(void);
 
+// Told on CoreMIDI's thread whenever the setup changes - a synth switched on or off. One entry per
+// user; never call watch or unwatch from inside the callback.
+typedef void (*tGbMidiChanged)(void * user);
+
+void gb_midi_watch(tGbMidiChanged changed, void * user);
+void gb_midi_unwatch(void * user);
+
 #ifdef __cplusplus
 }
 #endif

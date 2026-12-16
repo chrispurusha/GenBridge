@@ -235,11 +235,11 @@ too. Only the CLI itself and the self-test stay behind.
 
 **The plug-in is C, and none of it is either format.** The formats are SynthLib's shared wrappers in
 `SynthLib/plugin/` - the VST3 COM plumbing, the Audio Unit's C interface and both editor windows -
-the same ones G2-Edit's plug-in uses, and `vst3/gbPlugin.c` is the whole of GenBridge's side: two
+the same ones G2-Edit's plug-in uses, and `plugin/gbPlugin.c` is the whole of GenBridge's side: two
 variants, a parameter description, and what a block, a note or a saved state turns into. What
-GenBridge *does* is in `vst3/gbBridge.c` (the device, the ring, the clock),
-`vst3/gbMeasure.c` (the round-trip measurement), `vst3/gbState.c` (the saved format),
-`vst3/gbParams.c` (what the parameters are) and `vst3/gbDraw.c` (the panel), which is also what lets
+GenBridge *does* is in `plugin/gbBridge.c` (the device, the ring, the clock),
+`plugin/gbMeasure.c` (the round-trip measurement), `plugin/gbState.c` (the saved format),
+`plugin/gbParams.c` (what the parameters are) and `plugin/gbDraw.c` (the panel), which is also what lets
 the same code be read - and in places shared - by the sibling projects. The rule is simple enough to
 apply while writing: if a piece of code would still make sense in a command line tool, it does not
 belong in the wrapper.
@@ -303,7 +303,7 @@ Ableton instantiates the class named by `getControllerClassId()` and will not as
 
 ### The editor
 
-`vst3/` holds a Metal editor drawn through **SynthLib's own renderer** - the same `render_text()`,
+`plugin/` holds a Metal editor drawn through **SynthLib's own renderer** - the same `render_text()`,
 `render_rectangle()` and `draw_button()` the sibling applications use, so it cannot drift away from
 their look without the change showing up in all of them. Steppers rather than drop-downs, which
 keeps the link surface to a handful of SynthLib files instead of the whole popup and menu-bar

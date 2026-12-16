@@ -51,6 +51,8 @@ static double gb_minimum_setpoint(tGbBridge * self, uint32_t deviceFrames);
 static double gb_minimum_setpoint_for(tGbBridge * self, uint32_t hostFrames, uint32_t deviceFrames);
 static double gb_minimum_setpoint_for_host(tGbBridge * self, uint32_t hostFrames);
 static double gb_now_ms(void);
+static void gb_publish_midi_waiting(tGbBridge * self, bool waiting, const char * name);
+static void gb_resolve_pending_midi(tGbBridge * self);
 static void gb_observe_block(tGbBridge * self, int32_t frames);
 static void gb_observe_burst(tGbBridge * self, int32_t frames);
 static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info);
@@ -81,6 +83,15 @@ static void gb_device_list_changed(void * user) {
     gb_device_list_invalidate();
     atomic_store(&self->deviceListChanged, true);
     gb_request_device(self);
+    gb_send_message(self, "gbTitles", 1);      // notes §78 - the host's own panel lists the names too
+}
+
+// CoreMIDI's thread: the destination names moved, and an awaited destination may have arrived.
+static void gb_midi_list_changed(void * user) {
+    tGbBridge * self = (tGbBridge *)user;
+
+    gb_send_message(self, "gbTitles", 1);      // notes §78
+    gb_wake_worker(self);                      // notes §76
 }
 
 // notes §2
@@ -299,11 +310,11 @@ static uint64_t gb_host_time_for(tGbBridge * self, uint64_t blockHostTime, int32
 
 // notes §15
 static void gb_send_controller(tGbBridge * self, uint32_t id, double value, uint64_t hostTime) {
-    uint32_t index       = (uint32_t)(id - (uint32_t)GB_CC_BASE);
-    uint8_t  channel     = gb_channel_for(self, (int16_t)((index / GB_CC_PER_CHANNEL) & 0x0F));
-    uint32_t controller  = index % GB_CC_PER_CHANNEL;
-    int      destination = atomic_load(&self->midiDestination);
-    uint8_t  message[3];
+    uint32_t  index       = (uint32_t)(id - (uint32_t)GB_CC_BASE);
+    uint8_t   channel     = gb_channel_for(self, (int16_t)((index / GB_CC_PER_CHANNEL) & 0x0F));
+    uint32_t  controller  = index % GB_CC_PER_CHANNEL;
+    int       destination = atomic_load(&self->midiDestination);
+    uint8_t   message[3];
 
     if (value < 0.0) {
         value = 0.0;
@@ -311,10 +322,24 @@ static void gb_send_controller(tGbBridge * self, uint32_t id, double value, uint
         value = 1.0;
     }
 
+    // notes §77 - only a value that moves goes on the wire; a new destination has heard nothing yet
+    if (destination != self->lastWireDestination) {
+        memset(self->lastWire, 0xFF, sizeof(self->lastWire));
+        self->lastWireDestination = destination;
+    }
+    int16_t   wire        = (int16_t)((controller == (uint32_t)GB_CC_PITCHBEND) ? ((value * 16383.0) + 0.5)
+                                                                         : ((value * 127.0) + 0.5));
+    int16_t * last        = &self->lastWire[channel][controller];
+
+    if (*last == wire) {
+        return;
+    }
+    *last = wire;
+
     if (controller == (uint32_t)GB_CC_AFTERTOUCH) {
         // Channel pressure is two bytes, not three.
         message[0] = (uint8_t)(0xD0 | channel);
-        message[1] = (uint8_t)((value * 127.0) + 0.5);
+        message[1] = (uint8_t)wire;
 
         gb_midi_send_at(destination, message, 2, hostTime);
         return;
@@ -323,7 +348,7 @@ static void gb_send_controller(tGbBridge * self, uint32_t id, double value, uint
     if (controller == (uint32_t)GB_CC_PITCHBEND) {
         // FOURTEEN BITS, centred at 8192 - the one controller that is not a 0..127 byte, and
         // the one a keyboard player notices immediately if it is wrong.
-        int bend = (int)((value * 16383.0) + 0.5);
+        int bend = wire;
 
         message[0] = (uint8_t)(0xE0 | channel);
         message[1] = (uint8_t)(bend & 0x7F);
@@ -338,7 +363,7 @@ static void gb_send_controller(tGbBridge * self, uint32_t id, double value, uint
     }
     message[0] = (uint8_t)(0xB0 | channel);
     message[1] = (uint8_t)controller;
-    message[2] = (uint8_t)((value * 127.0) + 0.5);
+    message[2] = (uint8_t)wire;
 
     gb_midi_send_at(destination, message, 3, hostTime);
 }
@@ -538,6 +563,19 @@ static void gb_publish_waiting(tGbBridge * self, bool waiting, const char * name
     atomic_store(&status->waitingForDevice, waiting ? 1 : 0);
 }
 
+static void gb_publish_midi_waiting(tGbBridge * self, bool waiting, const char * name) {
+    tGbStatus * status = gb_status(self->statusSlot);
+
+    if (status == NULL) {
+        return;
+    }
+
+    if (waiting && (name != NULL)) {
+        snprintf(status->waitingMidiName, sizeof(status->waitingMidiName), "%s", name);
+    }
+    atomic_store(&status->waitingForMidi, waiting ? 1 : 0);
+}
+
 static void * gb_worker_entry(void * arg) {
     gb_worker_loop((tGbBridge *)arg);
     return NULL;
@@ -550,6 +588,13 @@ static void gb_worker_loop(tGbBridge * self) {
         while (!self->wakeFlag && !atomic_load(&self->workerQuit)) {
             // notes §71 - asleep until woken, or until a pending buffer retry falls due
             double          retryAt = atomic_load(&self->framesRetryAtMs);
+
+            // notes §76 - and once a second while a MIDI destination is awaited
+            if (atomic_load(&self->midiNamePending)) {
+                double midiAt = gb_now_ms() + GB_MIDI_WAIT_POLL_MS;
+
+                retryAt = ((retryAt <= 0.0) || (midiAt < retryAt)) ? midiAt : retryAt;
+            }
 
             if (retryAt <= 0.0) {
                 pthread_cond_wait(&self->wakeCond, &self->wakeMutex);
@@ -614,6 +659,8 @@ static void gb_worker_loop(tGbBridge * self) {
                 }
             }
         }
+
+        gb_resolve_pending_midi(self);
 
         if (atomic_load(&self->retuneState) == eRetuneRequested) {
             gb_retune(self);
@@ -977,7 +1024,63 @@ const tMeasured * gb_measured_nearest(tGbBridge * self, const char * audioUid, c
 }
 
 void gb_current_midi_name(tGbBridge * self, char * out, unsigned long len) {
+    // notes §76 - an awaited destination is still the one the project names, and saves as such
+    if (atomic_load(&self->midiNamePending)) {
+        pthread_mutex_lock(&self->midiNameLock);
+        snprintf(out, len, "%s", self->wantedMidiName);
+        pthread_mutex_unlock(&self->midiNameLock);
+        return;
+    }
     gb_midi_destination_name(atomic_load(&self->midiDestination), out, len);
+}
+
+// notes §76 - from the state parser: the destination a project names, found or awaited
+void gb_restore_midi_destination(tGbBridge * self, const char * name) {
+    if ((name[0] == '\0') || (strcmp(name, "-") == 0)) {
+        return;     // saved with no destination: nothing to look for
+    }
+    int slot = gb_midi_slot_for_name(name);
+
+    pthread_mutex_lock(&self->midiNameLock);
+    snprintf(self->wantedMidiName, sizeof(self->wantedMidiName), "%s", name);
+    pthread_mutex_unlock(&self->midiNameLock);
+
+    atomic_store(&self->midiParamSeen, false);
+
+    if (slot >= 0) {
+        atomic_store(&self->midiNamePending, false);
+        atomic_store(&self->midiDestination, slot);
+        gb_publish_midi_waiting(self, false, NULL);
+    } else {
+        atomic_store(&self->midiDestination, -1);
+        atomic_store(&self->midiNamePending, true);
+        gb_publish_midi_waiting(self, true, name);
+        synthlib_log_line("MIDI destination '%s' is absent - sending nothing until it appears", name);
+        gb_wake_worker(self);
+    }
+}
+
+// WORKER THREAD. notes §76 - adopts the awaited destination once it is in the list.
+static void gb_resolve_pending_midi(tGbBridge * self) {
+    if (!atomic_load(&self->midiNamePending)) {
+        return;
+    }
+    char name[GB_MIDI_NAME_LEN];
+
+    pthread_mutex_lock(&self->midiNameLock);
+    snprintf(name, sizeof(name), "%s", self->wantedMidiName);
+    pthread_mutex_unlock(&self->midiNameLock);
+
+    gb_midi_invalidate();      // nothing may have told this process the list changed
+    int  slot     = gb_midi_slot_for_name(name);
+    bool expected = true;
+
+    if ((slot >= 0) && atomic_compare_exchange_strong(&self->midiNamePending, &expected, false)) {
+        atomic_store(&self->midiDestination, slot);
+        gb_publish_midi_waiting(self, false, NULL);
+        gb_send_message(self, "gbMidiSlot", slot);
+        synthlib_log_line("MIDI destination '%s' appeared at slot %d", name, slot);
+    }
 }
 
 void gb_remember_offset_pair(tGbBridge * self, const char * destination) {
@@ -1651,7 +1754,7 @@ tGbBridge * gb_bridge_create(bool instrument) {
     // WHAT IS NOT ZERO. calloc has done the rest, which is what a C++ member initialiser list was
     // doing one field at a time - and the few below are the ones where zero would be a lie: no
     // status slot yet, a ratio that is a DIVISOR, and the "nothing chosen" that -1 means.
-    self->instrument       = instrument;
+    self->instrument          = instrument;
     atomic_store(&self->statusSlot, gb_status_claim());
     atomic_store(&self->snapRatio, 1.0);
     atomic_store(&self->retuneState, eRetuneSettled);
@@ -1661,11 +1764,11 @@ tGbBridge * gb_bridge_create(bool instrument) {
     atomic_store(&self->wantedDevice, -1);
     atomic_store(&self->wantedFirstChannel, -1);
     atomic_store(&self->captureChannels, GB_CHANNELS);
-    self->blockStartsCycle = true;
-    self->measureState     = eMeasureIdle;
-    self->appliedDevice    = -1;
-    self->hostMaxFrames    = 1024;
-    self->nominalRatio     = 1.0;
+    self->blockStartsCycle    = true;
+    self->measureState        = eMeasureIdle;
+    self->appliedDevice       = -1;
+    self->hostMaxFrames       = 1024;
+    self->nominalRatio        = 1.0;
 
     if (instrument) {
         gb_midi_init();
@@ -1673,7 +1776,10 @@ tGbBridge * gb_bridge_create(bool instrument) {
     pthread_mutex_init(&self->configLock, NULL);
     pthread_mutex_init(&self->reconfigLock, NULL);
     pthread_mutex_init(&self->wakeMutex, NULL);
+    pthread_mutex_init(&self->midiNameLock, NULL);
     pthread_cond_init(&self->wakeCond, NULL);
+    memset(self->lastWire, 0xFF, sizeof(self->lastWire));    // -1 throughout: nothing sent yet
+    self->lastWireDestination = -1;
 
     return self;
 }
@@ -1689,6 +1795,7 @@ void gb_bridge_destroy(tGbBridge * self) {
 
     pthread_cond_destroy(&self->wakeCond);
     pthread_mutex_destroy(&self->wakeMutex);
+    pthread_mutex_destroy(&self->midiNameLock);
     pthread_mutex_destroy(&self->configLock);
     pthread_mutex_destroy(&self->reconfigLock);
 
@@ -1714,9 +1821,14 @@ void gb_bridge_watch_devices(tGbBridge * self) {
     // Hot-plug. Nothing noticed a device appearing before this, so a plug-in waiting for a saved
     // interface would have waited until the user touched a control - see device_watch_list().
     device_watch_list(gb_device_list_changed, self);
+
+    if (self->instrument) {
+        gb_midi_watch(gb_midi_list_changed, self);
+    }
 }
 
 void gb_bridge_unwatch_devices(tGbBridge * self) {
+    gb_midi_unwatch(self);
     device_unwatch_list(self);
     gb_close_capture(self);
 }
@@ -1822,6 +1934,21 @@ void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sa
     } else if (id == kParamMidiDest) {
         int wanted = (int)(value * (double)(GB_MIDI_SLOTS - 1) + 0.5);
 
+        // notes §76 - while a saved name is awaited, the host's re-sends of its stored slot are stale
+        if (atomic_load(&self->midiNamePending)) {
+            if (atomic_exchange(&self->midiParamSeen, true) == false) {
+                atomic_store(&self->midiParamStale, wanted);
+                return;
+            }
+
+            if (wanted == atomic_load(&self->midiParamStale)) {
+                return;
+            }
+        }
+
+        if (atomic_exchange(&self->midiNamePending, false)) {
+            gb_publish_midi_waiting(self, false, NULL);
+        }
         atomic_store(&self->midiDestination, wanted);
         // notes §58
     } else if (id == kParamMidiChannel) {

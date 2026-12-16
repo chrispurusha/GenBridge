@@ -961,8 +961,12 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
 
     // The instrument's own row, and the measurement it enables.
     if (gInstrument) {
-        gb_midi_destination_name((int)(gMidiDest * (double)(GB_MIDI_MAX_DEST - 1) + 0.5),
-                                 buffer, sizeof(buffer));
+        if ((status != NULL) && (atomic_load(&status->waitingForMidi) != 0)) {
+            snprintf(buffer, sizeof(buffer), "waiting for %s", status->waitingMidiName);
+        } else {
+            gb_midi_destination_name((int)(gMidiDest * (double)(GB_MIDI_MAX_DEST - 1) + 0.5),
+                                     buffer, sizeof(buffer));
+        }
         stepper_row(eRowMidiDest, "MIDI Out", buffer);
 
         int channel = (int)(gMidiChan * (double)(GB_CHANNEL_SLOTS - 1) + 0.5);

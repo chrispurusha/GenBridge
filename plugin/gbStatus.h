@@ -37,6 +37,8 @@ typedef struct {
     // notes §2
     atomic_int      waitingForDevice;
     char            waitingName[128];
+    atomic_int      waitingForMidi;     // gbBridge notes §76 - the saved MIDI destination is absent
+    char            waitingMidiName[128];
     atomic_int      deviceRate;
     atomic_int      deviceFrames;
     atomic_int      latencySamples;

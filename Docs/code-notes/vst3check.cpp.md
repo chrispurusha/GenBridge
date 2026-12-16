@@ -522,3 +522,13 @@ it already sits at 64), instance B joins asking 16, and the device's own buffer 
 CoreAudio after each step: B may change it, A follows instead of setting its own back, closing B leaves
 it alone while A holds it, and closing A hands back what the device had before. Runs on its own and
 exits, because the rest of vst3check opens other devices. Point it at a device nothing else is using.
+
+## 50. `midi_absent_test()` (2026-12-16)
+
+The old "MIDI destination restored by name" check could not see the fallback to the first port:
+it restored a name that was PRESENT, so it said nothing about a project opened with the synth
+off. This one restores a name nothing has, plays a note and checks nothing arrived at the other
+sink, that the panel shows the wait and that a save keeps the name; then creates a virtual
+destination under that name and checks the plug-in adopts it and the note gets there. No
+hardware is involved, so it runs every time. It sends no parameter changes at all, so the
+restore alone decides where the notes go.

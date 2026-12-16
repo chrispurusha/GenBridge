@@ -50,6 +50,39 @@ static void midi_notify(const MIDINotification * message, void * refCon);
 // taken by a send, which is the whole point of the atomic above.
 static pthread_mutex_t gRefreshLock = PTHREAD_MUTEX_INITIALIZER;
 
+#define GB_MIDI_WATCHERS    (32)
+
+static pthread_mutex_t gWatchLock   = PTHREAD_MUTEX_INITIALIZER;
+static tGbMidiChanged  gWatchFn[GB_MIDI_WATCHERS];
+static void *          gWatchUser[GB_MIDI_WATCHERS];
+
+void gb_midi_watch(tGbMidiChanged changed, void * user) {
+    pthread_mutex_lock(&gWatchLock);
+
+    for (int i = 0; i < GB_MIDI_WATCHERS; i++) {
+        if ((gWatchFn[i] == NULL) || (gWatchUser[i] == user)) {
+            gWatchFn[i]   = changed;
+            gWatchUser[i] = user;
+            break;
+        }
+    }
+
+    pthread_mutex_unlock(&gWatchLock);
+}
+
+void gb_midi_unwatch(void * user) {
+    pthread_mutex_lock(&gWatchLock);
+
+    for (int i = 0; i < GB_MIDI_WATCHERS; i++) {
+        if (gWatchUser[i] == user) {
+            gWatchFn[i]   = NULL;
+            gWatchUser[i] = NULL;
+        }
+    }
+
+    pthread_mutex_unlock(&gWatchLock);
+}
+
 static double monotonic_seconds(void) {
     struct timespec ts;
 
@@ -90,6 +123,16 @@ static void midi_notify(const MIDINotification * message, void * refCon) {
 
     if ((message != NULL) && (message->messageID == kMIDIMsgSetupChanged)) {
         atomic_store(&gCacheValid, false);
+
+        pthread_mutex_lock(&gWatchLock);
+
+        for (int i = 0; i < GB_MIDI_WATCHERS; i++) {
+            if (gWatchFn[i] != NULL) {
+                gWatchFn[i](gWatchUser[i]);
+            }
+        }
+
+        pthread_mutex_unlock(&gWatchLock);
     }
 }
 

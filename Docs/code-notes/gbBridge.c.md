@@ -982,3 +982,44 @@ back only when the last holder closes, and not at all when that close is a reope
 vst3check --shared NAME checks it on a real device (vst3check notes §49): on the CalDigit dock's input,
 512 before; A 64; B joins at 16; A follows and stays at 16; B closes and it stays 16; A closes and 512
 comes back.
+
+## 76. an absent saved MIDI destination is waited for by name (`gb_restore_midi_destination()`, `midiNamePending`)
+
+FIXED 2026-12-16. A project names its MIDI destination, and the destination list is a list of
+slots that changes shape with every synth switched on or off. A name that was not in the list
+used to leave `midiDestination` where it was - slot 0 on a fresh instance - so a project opened
+with the synth off played its notes into whatever port came first. The audio side had the same
+fault and was fixed on 2026-09-01; this is the MIDI half, on the same pattern.
+
+Now the bridge holds the wanted NAME, sets the destination to -1 (nothing is sent) and
+publishes `waitingForMidi`, which the panel shows as "waiting for <name>". While it waits, the
+worker wakes once a second (`GB_MIDI_WAIT_POLL_MS`), re-reads the list and adopts the name the
+moment it appears, telling the controller its new slot (`gbMidiSlot`). A save while waiting
+writes the awaited name, not "-", so the project keeps naming its synth.
+
+THE HOST'S STORED SLOT IS NOT A CHOICE (as §57 for the device). A host restores the parameter
+as a slot index and may re-send it every block; while waiting, the first value delivered is
+recorded as stale and it, and every re-send of it, is ignored. Any other value is the user's
+pick or automation, and ends the wait. Picking the very slot the host had stored does nothing
+until something else is picked - an edge accepted for a rule that is otherwise this simple.
+
+## 77. a controller goes on the wire only when its value moves (`lastWire`)
+
+FIXED 2026-12-16. `gb_send_controller()` sent a message for every delivery of a controller
+parameter, and a host may re-send every parameter every block - one message per controller per
+block, crowding the notes on a slow MIDI link. Each wire channel's controllers remember the
+value last sent (7 bits, or 14 for bend), and an unchanged one is dropped. A new destination
+has heard nothing, so changing it forgets the lot; the cache is kept per WIRE channel, so a
+forced channel switching back and forth still re-sends what that channel has not heard.
+AUDIO THREAD ONLY, like the send itself.
+
+## 78. the host is told when the names change (`gbTitles`)
+
+FIXED 2026-12-16. The device and MIDI destination parameters are lists whose ENTRIES are the
+machine's devices, and a host reads a list's names once and caches them - so after a hot-plug
+the editor's own panel was right and the host's generic panel and automation lane still showed
+the old names (findings 2026-09-02). Both hot-plug paths - CoreAudio's device-list listener and
+CoreMIDI's setup notification (`gb_midi_watch()`) - now send `gbTitles`, and the instance
+answers with `synthlib_plugin_param_titles_changed()`: VST3 `restartComponent(kParamTitlesChanged)`,
+an Audio Unit's ParameterList listeners. The MIDI notification also wakes the worker, so an
+awaited destination (§76) is adopted at once rather than at the next one-second look.

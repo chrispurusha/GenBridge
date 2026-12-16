@@ -91,7 +91,9 @@ static const uint8_t gInstrumentControllerUid[16] = {
 
 // MUST MATCH CFBundleIdentifier IN THE .component's Info.plist - the wrapper finds its own bundle by
 // it to tell a host where the editor's view class is, and a mismatch is a plug-in with no editor.
-#define GB_AU_BUNDLE_ID    "com.chrispurusha.genbridge.au"
+#define GB_AU_BUNDLE_ID     "com.chrispurusha.genbridge.au"
+
+#define GB_BYPASS_FRAMES    (16384)    // the longest block bypass renders into scratch, as the bridge's own limit
 
 // ------------------------------------------------------------------------------------------------
 // The instance
@@ -128,6 +130,9 @@ typedef struct {
     tGbAlignReceiver * alignReceiver;
     _Atomic double     hostRate;
 
+    // params notes §7 - the bridge's output while bypassed, so an in-place host input survives it
+    float *            bypassScratch;
+
     // The side-chain probe's last report - see gb_probe_host_input(). Audio thread only.
     bool               probed;
     uint32_t           probeChannels;
@@ -140,6 +145,11 @@ static double clamp01(double v) {
 
 static bool is_pass_through(uint32_t id) {
     return (id >= (uint32_t)GB_CC_BASE) && (id < (uint32_t)(GB_CC_BASE + GB_CC_COUNT));
+}
+
+// params notes §7
+static bool bypassed(tGbPlugin * g) {
+    return atomic_load(&g->values[kParamBypass]) >= 0.5;
 }
 
 // params notes §6 - only the effect can be put in the Align role
@@ -183,6 +193,12 @@ static void gb_on_bridge_message(void * user, const char * id, int value) {
         return;
     }
 
+    // gbBridge notes §78 - a device or MIDI port came or went: the host's lists are stale
+    if (strcmp(id, "gbTitles") == 0) {
+        synthlib_plugin_param_titles_changed(g);
+        return;
+    }
+
     // The whole point of the round trip: the host caches our latency until told to read it again.
     if (strcmp(id, "gbLatency") == 0) {
         synthlib_plugin_latency_changed(g);
@@ -196,6 +212,9 @@ static void gb_on_bridge_message(void * user, const char * id, int value) {
     if (strcmp(id, "gbDeviceSlot") == 0) {
         param = kParamDevice;
         v     = gb_device_normalized(value);
+    } else if (strcmp(id, "gbMidiSlot") == 0) {
+        param = kParamMidiDest;
+        v     = (double)value / (double)(GB_MIDI_SLOTS - 1);
     } else if (strcmp(id, "gbMode") == 0) {
         param = kParamMode;
         v     = (value > 0) ? 1.0 : 0.0;
@@ -261,7 +280,8 @@ static bool gb_param_info_cb(const tSynthLibPluginDesc * desc, void * inst, uint
     out->midiControl       = SYNTHLIB_MIDI_NONE;        // midiMapping() decides, per channel
     out->flags             = SYNTHLIB_PARAM_NO_SAVE |
                              (info.automatable ? 0u : SYNTHLIB_PARAM_HIDDEN) |
-                             (info.list ? SYNTHLIB_PARAM_LIST : 0u);
+                             (info.list ? SYNTHLIB_PARAM_LIST : 0u) |
+                             ((info.id == (uint32_t)kParamBypass) ? SYNTHLIB_PARAM_BYPASS : 0u);
     snprintf(out->title, sizeof(out->title), "%s", info.title);
     snprintf(out->shortTitle, sizeof(out->shortTitle), "%s", info.shortTitle);
 
@@ -339,6 +359,10 @@ static void gb_set_param(void * inst, uint32_t id, double normalized) {
         }
         return;
     }
+
+    if ((id == (uint32_t)kParamBypass) || (is_pass_through(id) && bypassed(g))) {
+        return;     // params notes §7 - the bypass is the wrapper's alone; a bypassed bridge sends nothing
+    }
     gb_bridge_parameter(g->bridge, id, normalized, 0, mach_absolute_time());
 }
 
@@ -370,6 +394,10 @@ static void gb_param_points(void * inst, uint32_t id, const tSynthLibParamPoint 
     // bend sweep that arrives as three messages in a block leaves as three. gbVst3.cpp sent only the
     // last, which kept the level and lost the movement.
     if (is_pass_through(id)) {
+        if (bypassed(g)) {
+            return;
+        }
+
         for (uint32_t i = 0; i < count; i++) {
             gb_bridge_parameter(g->bridge, id, points[i].value, (int32_t)points[i].sampleOffset,
                                 g->blockHostTime);
@@ -384,6 +412,10 @@ static void gb_param_points(void * inst, uint32_t id, const tSynthLibParamPoint 
         atomic_store(&g->values[id], points[count - 1].value);
     }
     role_changed(g, before);
+
+    if (id == (uint32_t)kParamBypass) {
+        return;
+    }
     gb_bridge_parameter(g->bridge, id, points[count - 1].value, (int32_t)points[count - 1].sampleOffset,
                         g->blockHostTime);
 }
@@ -537,8 +569,8 @@ static void * gb_create(const tSynthLibPluginDesc * desc) {
     if (g == NULL) {
         return NULL;
     }
-    g->desc        = desc;
-    g->instrument  = desc->isInstrument;
+    g->desc          = desc;
+    g->instrument    = desc->isInstrument;
     atomic_init(&g->statusSlot, -1);
     atomic_init(&g->measurePending, false);
 
@@ -555,7 +587,8 @@ static void * gb_create(const tSynthLibPluginDesc * desc) {
         }
     }
 
-    g->bridge      = gb_bridge_create(g->instrument);
+    g->bridge        = gb_bridge_create(g->instrument);
+    g->bypassScratch = (float *)calloc((size_t)GB_CHANNELS * GB_BYPASS_FRAMES, sizeof(float));
 
     if (g->bridge == NULL) {
         free(g);
@@ -570,7 +603,7 @@ static void * gb_create(const tSynthLibPluginDesc * desc) {
 
     // gbAlign notes §1 - a full registry leaves an instance unable to align or be aligned, nothing worse
     atomic_init(&g->hostRate, 48000.0);
-    g->alignSender = gb_align_sender_create(g, gb_align_apply);
+    g->alignSender   = gb_align_sender_create(g, gb_align_apply);
 
     if (!g->instrument) {
         g->alignReceiver = gb_align_receiver_create();
@@ -585,6 +618,7 @@ static void gb_destroy(void * inst) {
     gb_align_sender_destroy(g->alignSender);
     gb_bridge_disconnect(g->bridge);
     gb_bridge_destroy(g->bridge);
+    free(g->bypassScratch);
     free(g);
 }
 
@@ -703,6 +737,34 @@ static void gb_process(void * inst, const float *const * in, uint32_t numIn, flo
     if (g->instrument) {
         gb_probe_host_input(g, in, numIn, frames);
     }
+
+    // params notes §7 - still rendered, into scratch, so the ring keeps draining while bypassed
+    if (bypassed(g) && (g->bypassScratch != NULL) && (frames <= (uint32_t)GB_BYPASS_FRAMES)) {
+        float * scratch[GB_CHANNELS];
+
+        for (uint32_t c = 0; c < (uint32_t)GB_CHANNELS; c++) {
+            scratch[c] = g->bypassScratch + ((size_t)c * GB_BYPASS_FRAMES);
+        }
+
+        gb_bridge_render(g->bridge, scratch, in, (int32_t)numIn, (int32_t)frames, g->blockHostTime);
+
+        for (uint32_t c = 0; c < (uint32_t)GB_CHANNELS; c++) {
+            const float * from = (!g->instrument && (in != NULL) && (numIn > 0u))
+                                 ? in[(c < numIn) ? c : (numIn - 1u)] : NULL;
+
+            if (out[c] == NULL) {
+                continue;
+            }
+
+            if (from == NULL) {
+                memset(out[c], 0, (size_t)frames * sizeof(float));     // an instrument bypassed is silent
+            } else if (from != out[c]) {
+                memmove(out[c], from, (size_t)frames * sizeof(float)); // an effect hands its input on
+            }
+        }
+
+        return;
+    }
     gb_bridge_render(g->bridge, out, in, (int32_t)numIn, (int32_t)frames, g->blockHostTime);
 
     gb_align_sender_write(g->alignSender, out, (uint32_t)GB_CHANNELS, frames, rate,
@@ -720,6 +782,9 @@ static void gb_process(void * inst, const float *const * in, uint32_t numIn, flo
 static void gb_note_on(void * inst, uint8_t channel, uint8_t note, float velocity, uint32_t sampleOffset) {
     tGbPlugin * g = (tGbPlugin *)inst;
 
+    if (bypassed(g)) {
+        return;     // params notes §7 - note-offs still go, so nothing held before the bypass hangs
+    }
     gb_bridge_note(g->bridge, eGbNoteOn, channel, note, velocity, (int32_t)sampleOffset, g->blockHostTime);
 }
 
@@ -733,6 +798,9 @@ static void gb_poly_pressure(void * inst, uint8_t channel, uint8_t note, float p
                              uint32_t sampleOffset) {
     tGbPlugin * g = (tGbPlugin *)inst;
 
+    if (bypassed(g)) {
+        return;
+    }
     gb_bridge_note(g->bridge, eGbPolyPressure, channel, note, pressure, (int32_t)sampleOffset,
                    g->blockHostTime);
 }

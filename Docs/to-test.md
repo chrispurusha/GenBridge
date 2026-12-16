@@ -1,3 +1,4 @@
+- ***ABSENT MIDI PORT WAITED FOR, CONTROLLERS ONLY ON CHANGE, HOST TOLD OF NEW NAMES, BYPASS (2026-12-16)*** - gbBridge notes §76-78, gbParams notes §7. vst3check covers the absent port with no hardware (restored, nothing sent, adopted when the port appears) and auval passes all three units. TO CHECK in Live: open a project with the KRONOS off - the panel says "waiting for KRONOS SOUND", notes go nowhere; switch it on - it plays. Hot-plug an interface - Live's own device list for GenBridge shows the new name. Host bypass on the effect passes the track's input, on the instrument goes silent with no hanging notes; un-bypass is instant.
 - ***MONITOR: HELIX NATIVE IN THE PATH (2026-10-16)*** - gmInsert notes. Helix Native row On: the routing restarts with
   Helix in it; "Edit Helix" opens its editor; change the preset, Stop, Start - the preset comes back (settings saved
   as helix-native.plist, like a DAW's project); quit and relaunch - still there. Off: dry again. Loaded and rendered
@@ -67,7 +68,7 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
 
 - ***THE PANEL VIEW IS SYNTHLIB'S (2026-09-11)*** - gbView.m is gone; the editor is SynthLib/plugin/synthlibPanelView.m drawing gbDraw.c, shared with MidiSyncTool, with GenBridge's own class name (GenBridgePanelView). Checked offline: the editor is pixel-identical before and after in tools/vst3host, auval passes on GBfx and GBin, and vst3check passes. STILL TO CHECK in Live: clicks, the drop-downs, a live resize, and that the panel stops repainting when its window is covered or minimised; and with an effect and an instrument both open, Measure and Offset still work on the instrument.
 - ***VST3 AND AUDIO UNIT, ON SYNTHLIB'S SHARED WRAPPERS (2026-09-11)*** - gbVst3.cpp and gbEditor.mm
-  are gone; vst3/gbPlugin.c describes the bridge to SynthLib/plugin/, and ./do-plugin builds
+  are gone; plugin/gbPlugin.c describes the bridge to SynthLib/plugin/, and ./do-plugin builds
   GenBridge.vst3 and GenBridge.component (aufx GBfx CPur, aumu GBin CPur). Checked offline:
   tools/vst3check 91/91, auval clean on both components, both editors open in tools/vst3host and in
   G2-Edit's tools/auhost. STILL TO CHECK in Live: (1) an existing set reopens on the same devices, MIDI

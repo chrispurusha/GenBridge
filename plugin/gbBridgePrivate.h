@@ -54,6 +54,7 @@
 
 // notes §4
 #define GB_DEVICE_SETTLE_MS  (250.0)
+#define GB_MIDI_WAIT_POLL_MS (1000.0)    // how often an absent MIDI destination is looked for
 
 // notes §5
 #define GB_OFFSET_SETTLE_MS  (400.0)
@@ -207,7 +208,18 @@ struct tGbBridge {
     // the user rather than from it. Both are written under configLock on the open path.
     double                 recommendedSetpoint;
     bool                   manualSetpoint;
-    _Atomic int            midiDestination;
+    _Atomic int            midiDestination;     // -1 = none: sends nothing
+
+    // gbBridge notes §76 - a saved destination that is absent is waited for by NAME, not replaced by slot 0
+    pthread_mutex_t        midiNameLock;
+    char                   wantedMidiName[GB_MIDI_NAME_LEN];
+    _Atomic bool           midiNamePending;
+    _Atomic bool           midiParamSeen;
+    _Atomic int            midiParamStale;     // the slot the host re-sent first, while waiting
+
+    // gbBridge notes §77 - what each channel's controllers last put on the wire, -1 = nothing yet. AUDIO THREAD.
+    int16_t                lastWire[GB_CC_CHANNELS][GB_CC_PER_CHANNEL];
+    int                    lastWireDestination;
     _Atomic bool           offlineRender;
     _Atomic double         offsetMs;
     _Atomic double         extraLatencyMs;     // params notes §5 - both variants, added to what is reported
@@ -439,6 +451,7 @@ void gb_reconfigure(tGbBridge * self);
 tMeasured * gb_measured_for(tGbBridge * self, const char * audioUid, const char * midiDest, uint32_t frames, bool create);
 const tMeasured * gb_measured_nearest(tGbBridge * self, const char * audioUid, const char * midiDest, uint32_t frames);
 void gb_current_midi_name(tGbBridge * self, char * out, unsigned long len);
+void gb_restore_midi_destination(tGbBridge * self, const char * name);
 void gb_remember_offset_pair(tGbBridge * self, const char * destination);
 void gb_sync_offset_to_pair(tGbBridge * self);
 void gb_publish_measurement(tGbBridge * self);
