@@ -60,6 +60,11 @@
 #define GB_OFFSET_SETTLE_MS  (400.0)
 #define GB_RETUNE_MIN_GAIN   (64.0)      // frames
 
+// gbBridge notes §79 - how fast the host's pace may wander, as a share of the time passed, and how many
+// callbacks off it counts as a stop
+#define GB_PACE_FOLLOW       (0.004)
+#define GB_PACE_RESTART      (8.0)
+
 // How long to listen for the note before giving up, and how far above the noise floor counts as an
 // onset.
 #define GB_MEASURE_TIMEOUT_S  (1.5)
@@ -193,6 +198,10 @@ struct tGbBridge {
 
     // notes §16
     uint32_t               burstFrames;
+    double                 burstAhead;        // gbBridge notes §79 - the furthest past the host's pace in this burst
+    double                 paceAhead;         // ...and now, as of paceHostTime
+    uint64_t               paceHostTime;
+    unsigned               resyncsLogged;     // the worker's
     uint32_t               burstBefore;
 
     _Atomic double         snapHostRate;

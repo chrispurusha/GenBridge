@@ -1,9 +1,13 @@
 - ***ABSENT MIDI PORT WAITED FOR, CONTROLLERS ONLY ON CHANGE, HOST TOLD OF NEW NAMES, BYPASS (2026-12-16)*** - gbBridge notes §76-78, gbParams notes §7. vst3check covers the absent port with no hardware (restored, nothing sent, adopted when the port appears) and auval passes all three units. TO CHECK in Live: open a project with the KRONOS off - the panel says "waiting for KRONOS SOUND", notes go nowhere; switch it on - it plays. Hot-plug an interface - Live's own device list for GenBridge shows the new name. Host bypass on the effect passes the track's input, on the instrument goes silent with no hanging notes; un-bypass is instant.
-- ***MONITOR: HELIX NATIVE IN THE PATH (2026-10-16)*** - gmInsert notes. Helix Native row On: the routing restarts with
-  Helix in it; "Edit Helix" opens its editor; change the preset, Stop, Start - the preset comes back (settings saved
-  as helix-native.plist, like a DAW's project); quit and relaunch - still there. Off: dry again. Loaded and rendered
+- ***MONITOR: ANY AUDIO UNIT EFFECT IN THE PATH (2026-12-22)*** - gmInsert notes. Click the Plug-in row: a menu by maker. Choose
+  one: the routing restarts with it, "Edit Plug-in" opens its window, the latency line has its share. Choose another and
+  come back: the first is as it was left. None: dry. Loaded and rendered offline (50 effects, 48 and 96 kHz) and the window driven
+  with no device open; NOT yet heard through real devices.
+- ***MONITOR: HELIX NATIVE IN THE PATH (2026-10-16)*** - gmInsert notes. Plug-in row, Line 6, Helix Native: the routing restarts with
+  Helix in it; "Edit Plug-in" opens its editor; change the preset, Stop, Start - the preset comes back (settings saved
+  as helix-native.plist, like a DAW's project); quit and relaunch - still there. None: dry again. Loaded and rendered
   offline only so far - not yet heard through the Helix -> QU-24 route.
-- ***MONITOR: HELIX EDITOR REOPENS DRAWN (2026-10-17)*** - gmInsert notes §4. Edit Helix, close its window, Edit Helix
+- ***MONITOR: HELIX EDITOR REOPENS DRAWN (2026-10-17)*** - gmInsert notes §4. Edit Plug-in, close its window, Edit Plug-in
   again - several times, and after a Stop/Start: it opens drawn every time (it could open blank until a restart).
 - ***MONITOR: INPUT TRIM BEFORE HELIX (2026-10-16)*** - gmEngine notes §9. Two bars, Input trim and Output trim. With
   Helix Native on, raising the input trim drives Helix harder (more gain on a drive patch) while the output trim
@@ -173,3 +177,7 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
 - Selecting "None" on a RUNNING bridge should close the device and leave the panel showing None with no audio - resolve_slot(0) returns false so reconfigure() takes its existing close-and-stay-closed path, but vst3host never activates a processor so that half was never executed
 - Menu scrolling (SynthLib contextMenu.c): open the instrument's MIDI Out list, confirm the chevron strips appear only in the direction there is more, that HOVERING an edge scrolls continuously (never exercised - vst3host's synthetic click posts no pointer motion), that clicking a strip pages, and that the last item is clickable once the bottom strip goes inactive
 - vst3check now proves the instrument's MIDI path with NO hardware: it creates its own virtual CoreMIDI destination, points the plug-in at it by name, pushes a note event through process() and reads back what arrived (2026-09-08). Currently returns 90 40 66 / 80 40 00 - note on and off, right pitch, right velocity. If host MIDI ever appears not to reach the hardware, run this FIRST: it separates the plug-in's half from the host's routing, which is the half no test here can see.
+
+- [ ] **Tempo changes in Live (2026-12-22).** Swing the tempo hard while playing through GenBridge. It should not
+  drop out or change its latency. With `touch /tmp/genbridge-log`, `/tmp/genbridge.log` says "buffer started
+  again" or "retuned UP" if it does (gbBridge notes §79). Checked only against a simulated host so far.

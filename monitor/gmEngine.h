@@ -26,6 +26,15 @@
 #include <stdint.h>
 
 #define GM_UID_LEN    (256)
+#define GM_FX_LEN     (128)
+
+// An Audio Unit effect by its registration, all zero for none - gmInsert notes §1
+typedef struct {
+    uint32_t type;
+    uint32_t subType;
+    uint32_t maker;
+    char     name[GM_FX_LEN];    // as it was registered when chosen, to show when it is missing
+} tGmPlugin;
 
 typedef struct {
     char     inUid[GM_UID_LEN];
@@ -39,7 +48,7 @@ typedef struct {
     double   safetyMs;       // added to the smallest setpoint that clears both blocks
     double   trim;           // output gain, after the insert - poc/trim.h
     double   inTrim;         // input gain, before the insert - gmEngine notes §9
-    bool     insert;         // Helix Native in the path - gmInsert notes §1
+    tGmPlugin plugin;        // the plug-in in the path - gmInsert notes §1
 } tGmConfig;
 
 typedef enum {
@@ -67,8 +76,9 @@ typedef struct {
     bool     outShared;
     double   inRate;
     double   outRate;
-    bool     insertOpen;     // Helix Native is running in the path
+    bool     insertOpen;     // the plug-in is running in the path
     bool     insertFailed;   // asked for, but would not load
+    double   insertMs;       // of latencyMs, what the plug-in reports
 } tGmStatus;
 
 // All on the main thread.

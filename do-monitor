@@ -61,7 +61,7 @@ INCLUDES=(-I"$HERE/monitor" -I"$HERE/poc" -I"$SL/src" -I"$SL/audio" -I"$SL/plugi
 ARCHS=(-arch arm64 -arch x86_64)
 MIN=-mmacosx-version-min=12.0
 LIBS=(-framework CoreAudio -framework CoreMIDI -framework CoreFoundation -framework Cocoa -framework AudioToolbox
-      -framework Metal -framework QuartzCore)
+      -framework Metal -framework QuartzCore -framework CoreAudioKit)
 
 OBJDIR="$(mktemp -d)"
 trap 'rm -rf "$OBJDIR"' EXIT

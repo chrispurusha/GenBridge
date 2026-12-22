@@ -77,6 +77,7 @@ static const double   kSafetyMs[]  = {0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 20.0};
 
 static bool           gFontReady   = false;
 static tCoord         gMouse       = {0.0, 0.0};
+static char           gNotice[200] = "";
 
 // ---- devices --------------------------------------------------------------------------------
 
@@ -122,6 +123,10 @@ static void mouse_coord(tCoord * coord) {
 void gm_draw_set_mouse(double x, double y) {
     gMouse.x = x;
     gMouse.y = y;
+}
+
+void gm_draw_set_notice(const char * text) {
+    snprintf(gNotice, sizeof(gNotice), "%s", (text != NULL) ? text : "");
 }
 
 bool gm_draw_menu_active(void) {
@@ -228,12 +233,12 @@ static tRectangle run_button(void) {
     };
 }
 
-// gmInsert notes §4 - shown only while Helix Native is loaded
+// gmInsert notes §4 - shown only while a plug-in is loaded
 static tRectangle insert_button(void) {
     return (tRectangle){{
-                            GM_CANVAS_W - 304.0, 16.0
+                            GM_CANVAS_W - 312.0, 16.0
                         }, {
-                            92.0, 18.0
+                            100.0, 18.0
                         }
     };
 }
@@ -363,7 +368,7 @@ void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, i
                                                      : (tRgb){0.30, 0.50, 0.36});
 
     if (gm_insert_is_open()) {
-        draw_button(mainArea, insert_button(), "Edit Helix", (tRgb){0.42, 0.36, 0.55});
+        draw_button(mainArea, insert_button(), "Edit Plug-in", (tRgb){0.42, 0.36, 0.55});
     }
     draw_button(mainArea, display_button(), displayPaused ? "Display" : "Display",
                 displayPaused ? (tRgb){0.26, 0.26, 0.29}
@@ -410,7 +415,13 @@ void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, i
     row(eRowBuffer, "Buffer", buffer);
     snprintf(buffer, sizeof(buffer), "%.0f ms", config->safetyMs);
     row(eRowSafety, "Safety", buffer);
-    row(eRowInsert, "Helix Native", !gm_insert_available() ? "Not installed" : (config->insert ? "On" : "Off"));
+
+    if (!gm_insert_chosen(&config->plugin)) {
+        snprintf(buffer, sizeof(buffer), "%s", "None");
+    } else {
+        snprintf(buffer, sizeof(buffer), "%s%s", config->plugin.name, gm_insert_available(&config->plugin) ? "" : " (not installed)");
+    }
+    row(eRowInsert, "Plug-in", buffer);
 
     // ---- trims ----
     draw_trim(trim_y(), "Input trim", config->inTrim);
@@ -430,8 +441,14 @@ void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, i
     if (displayPaused) {
         text(LABEL_X, y, 11.0, AMBER, "display paused - routing carries on; click Display to resume");
     } else if (status.state == eGmRunning) {
-        snprintf(buffer, sizeof(buffer), "%.1f ms (devices %.1f, bridge %.1f)", status.latencyMs,
-                 status.latencyMs - status.bridgeMs, status.bridgeMs);
+        snprintf(buffer, sizeof(buffer), "%.1f ms (devices %.1f, bridge %.1f%s", status.latencyMs,
+                 status.latencyMs - status.bridgeMs - status.insertMs, status.bridgeMs, status.insertOpen ? "" : ")");
+
+        if (status.insertOpen) {
+            size_t used = strlen(buffer);
+
+            snprintf(buffer + used, sizeof(buffer) - used, ", plug-in %.1f)", status.insertMs);
+        }
         stat(LABEL_X, y, "latency", buffer);
         y += 18.0;
         snprintf(buffer, sizeof(buffer), "%u in, %u out", status.inFrames, status.outFrames);
@@ -449,7 +466,7 @@ void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, i
 
         if (status.insertFailed) {
             y += 22.0;
-            text(LABEL_X, y, 11.0, AMBER, "Helix Native would not load - the monitor runs without it");
+            text(LABEL_X, y, 11.0, AMBER, "The plug-in would not load - the monitor runs without it");
         }
 
         // notes §5
@@ -459,6 +476,10 @@ void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, i
                      (status.inShared && status.outShared) ? "both devices" : (status.inShared ? "input" : "output"));
             text(LABEL_X, y, 11.0, AMBER, buffer);
         }
+    }
+
+    if (gNotice[0] != '\0') {
+        text(LABEL_X, stats_y() + ((status.state == eGmRunning) ? 98.0 : 22.0), 11.0, AMBER, gNotice);
     }
     update_context_menu_hover();
     render_context_menu();
@@ -521,10 +542,6 @@ static tGmEdit apply_choice(tGmConfig * config, tRow which, int choice) {
 
         case eRowSafety:
             config->safetyMs    = kSafetyMs[value];
-            break;
-
-        case eRowInsert:
-            config->insert      = (value != 0);
             break;
 
         default:
@@ -628,15 +645,7 @@ tGmEdit gm_draw_click(tGmConfig * config, bool running, double x, double y) {
                 break;
 
             case eRowInsert:
-
-                if (gm_insert_available()) {
-                    snprintf(gMenuLabels[0], MENU_LABEL, "%s", "Off");
-                    snprintf(gMenuLabels[1], MENU_LABEL, "%s", "On");
-                    gMenuValue[0] = 0;
-                    gMenuValue[1] = 1;
-                    n             = 2;
-                }
-                break;
+                return eGmEditInsertMenu;
 
             case eRowSafety:
 

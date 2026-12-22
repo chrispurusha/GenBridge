@@ -22,6 +22,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import <AudioToolbox/AUCocoaUIView.h>
+#import <CoreAudioKit/CoreAudioKit.h>
 
 #include "gmDraw.h"
 #include "synthlibUpdate.h"
@@ -39,7 +40,7 @@ static tGmConfig gConfig;
 static bool      gRunning       = false;
 static bool      gDisplayPaused = false;
 
-// gmInsert notes §4 - Helix Native's own editor, in a window of its own, made afresh on every open
+// gmInsert notes §4 - the plug-in's own editor, in a window of its own, made afresh on every open
 static NSWindow * gInsertWindow = nil;
 
 @interface GmInsertWindowDelegate : NSObject <NSWindowDelegate>
@@ -49,12 +50,34 @@ static NSWindow * gInsertWindow = nil;
 - (void)windowWillClose:(NSNotification *)notification {
     NSWindow * window = notification.object;
 
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSViewFrameDidChangeNotification object:nil];
     window.contentView = nil;     // the editor view goes with its window; the next open asks the unit for a new one
     window.delegate    = nil;
 
     if (window == gInsertWindow) {
         gInsertWindow = nil;
     }
+}
+
+// gmInsert notes §4 - a plug-in that changes its own size takes its window with it, top left corner still
+- (void)editorResized:(NSNotification *)notification {
+    static bool busy    = false;
+    NSView *    view    = notification.object;
+    NSView *    holder  = gInsertWindow.contentView;
+
+    if (busy || (holder == nil) || (view.superview != holder) || NSEqualSizes(view.frame.size, holder.frame.size)) {
+        return;
+    }
+    NSRect      content = [gInsertWindow contentRectForFrameRect:gInsertWindow.frame];
+
+    busy                       = true;
+    holder.autoresizesSubviews = NO;       // or the view would grow again by what the window grows
+    content.origin.y          += content.size.height - view.frame.size.height;
+    content.size               = view.frame.size;
+    [gInsertWindow setFrame:[gInsertWindow frameRectForContentRect:content] display:YES];
+    [view setFrameOrigin:NSZeroPoint];
+    holder.autoresizesSubviews = YES;
+    busy                       = false;
 }
 @end
 
@@ -66,62 +89,86 @@ static void close_insert_editor(void) {
 
         gInsertWindow      = nil;
         window.delegate    = nil;
+        [NSNotificationCenter.defaultCenter removeObserver:gInsertDelegate name:NSViewFrameDidChangeNotification object:nil];
         window.contentView = nil;   // the view goes before the unit it draws
         [window orderOut:nil];
     }
 }
 
-static void show_insert_editor(void) {
-    AudioUnit unit = gm_insert_unit();
-    UInt32    size = 0;
-    Boolean   writable;
+// The unit's own Cocoa view, or nil when it has none
+static NSView * own_view(AudioUnit unit) {
+    UInt32                   size = 0;
+    Boolean                  writable;
 
-    if (gInsertWindow != nil) {
-        [gInsertWindow makeKeyAndOrderFront:nil];
-        return;
-    }
-
-    if (  (unit == NULL)
-       || (AudioUnitGetPropertyInfo(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, &size, &writable) != noErr)
+    if (  (AudioUnitGetPropertyInfo(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, &size, &writable) != noErr)
        || (size < sizeof(AudioUnitCocoaViewInfo))) {
-        return;
+        return nil;
     }
     AudioUnitCocoaViewInfo * info = (AudioUnitCocoaViewInfo *)malloc(size);
 
     if ((info == NULL) || (AudioUnitGetProperty(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, info, &size) != noErr)) {
         free(info);
-        return;
+        return nil;
     }
-    NSURL *    bundleUrl = (__bridge_transfer NSURL *)info->mCocoaAUViewBundleLocation;
-    NSString * className = (__bridge_transfer NSString *)info->mCocoaAUViewClass[0];
+    NSURL *    bundleUrl    = (__bridge_transfer NSURL *)info->mCocoaAUViewBundleLocation;
+    NSString * className    = (__bridge_transfer NSString *)info->mCocoaAUViewClass[0];
 
     free(info);
 
     Class      factoryClass = [[NSBundle bundleWithURL:bundleUrl] classNamed:className];
     id         factory      = [[factoryClass alloc] init];
 
-    if (![factory conformsToProtocol:@protocol(AUCocoaUIBase)]) {
+    return [factory conformsToProtocol:@protocol(AUCocoaUIBase)] ? [factory uiViewForAudioUnit:unit withSize:NSZeroSize] : nil;
+}
+
+static void show_insert_editor(void) {
+    AudioUnit unit = gm_insert_unit();
+
+    if (gInsertWindow != nil) {
+        [gInsertWindow makeKeyAndOrderFront:nil];
         return;
     }
-    NSView *   view = [factory uiViewForAudioUnit:unit withSize:NSZeroSize];
+
+    if (unit == NULL) {
+        return;
+    }
+    NSView *          view  = own_view(unit);
+    NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
+
+    if (view == nil) {
+        view = [[AUGenericView alloc] initWithAudioUnit:unit];    // the system's plain sliders
+    }
 
     if (view == nil) {
         return;
     }
+
+    if ((view.autoresizingMask & (NSViewWidthSizable | NSViewHeightSizable)) != 0) {
+        style |= NSWindowStyleMaskResizable;
+    }
     gInsertWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, view.frame.size.width, view.frame.size.height)
-                                                styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
-                                                           | NSWindowStyleMaskMiniaturizable)
+                                                styleMask:style
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
-    gInsertWindow.title                = @"Helix Native - GenBridge Monitor";
+    gInsertWindow.title                = [NSString stringWithFormat:@"%s - GenBridge Monitor", gConfig.plugin.name];
     gInsertWindow.releasedWhenClosed   = NO;
 
     if (gInsertDelegate == nil) {
         gInsertDelegate = [[GmInsertWindowDelegate alloc] init];
     }
     gInsertWindow.delegate             = gInsertDelegate;
-    gInsertWindow.contentView          = view;
-    [gInsertWindow setFrameAutosaveName:@"GenBridgeMonitorHelix"];
+
+    NSView * holder = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, view.frame.size.width, view.frame.size.height)];
+
+    [view setFrameOrigin:NSZeroPoint];
+    [holder addSubview:view];
+    gInsertWindow.contentView          = holder;
+    [gInsertWindow center];               // until it has been put somewhere
+    [gInsertWindow setFrameAutosaveName:[NSString stringWithFormat:@"GenBridgeMonitorPlugin-%08x-%08x-%08x",
+                                         gConfig.plugin.type, gConfig.plugin.subType, gConfig.plugin.maker]];
+    view.postsFrameChangedNotifications = YES;
+    [NSNotificationCenter.defaultCenter addObserver:gInsertDelegate selector:@selector(editorResized:)
+                                               name:NSViewFrameDidChangeNotification object:view];
     [gInsertWindow makeKeyAndOrderFront:nil];
 }
 
@@ -133,6 +180,70 @@ static void apply_running(void) {
     }
     gm_settings_save(&gConfig, gRunning);
 }
+
+// ---- the plug-in menu - gmInsert notes §6 ---------------------------------------------------
+
+static tGmPlugin gPlugins[GM_PLUGIN_MAX];
+
+@interface GmPluginMenu : NSObject
+- (void)offer;
+- (void)choose:(NSMenuItem *)item;
+@end
+
+@implementation GmPluginMenu
+- (void)offer {
+    NSMenu *         menu    = [[NSMenu alloc] init];
+    int              count   = gm_insert_list(gPlugins, GM_PLUGIN_MAX);
+    NSMenuItem *     none    = [menu addItemWithTitle:@"None" action:@selector(choose:) keyEquivalent:@""];
+    NSMenuItem *     maker   = nil;
+    NSMenuItem *     current = none;
+
+    none.target = self;
+    none.tag    = -1;
+    none.state  = gm_insert_chosen(&gConfig.plugin) ? NSControlStateValueOff : NSControlStateValueOn;
+    [menu addItem:[NSMenuItem separatorItem]];
+
+    for (int i = 0; i < count; i++) {
+        // registered as "Maker: Name", and sorted, so each maker's are together
+        NSString *   full  = @(gPlugins[i].name);
+        NSRange      colon = [full rangeOfString:@": "];
+        NSString *   who   = (colon.location != NSNotFound) ? [full substringToIndex:colon.location] : @"Other";
+        NSString *   what  = (colon.location != NSNotFound) ? [full substringFromIndex:NSMaxRange(colon)] : full;
+
+        if ((maker == nil) || ([maker.title caseInsensitiveCompare:who] != NSOrderedSame)) {
+            NSInteger at = [menu indexOfItemWithTitle:who];
+
+            maker = (at >= 0) ? [menu itemAtIndex:at] : [menu addItemWithTitle:who action:nil keyEquivalent:@""];
+
+            if (maker.submenu == nil) {
+                maker.submenu = [[NSMenu alloc] init];
+            }
+        }
+        NSMenuItem * item  = [maker.submenu addItemWithTitle:what action:@selector(choose:) keyEquivalent:@""];
+
+        item.target = self;
+        item.tag    = i;
+
+        if (  (gPlugins[i].type == gConfig.plugin.type) && (gPlugins[i].subType == gConfig.plugin.subType)
+           && (gPlugins[i].maker == gConfig.plugin.maker)) {
+            item.state  = NSControlStateValueOn;
+            maker.state = NSControlStateValueOn;
+            current     = maker;
+        }
+    }
+    [menu popUpMenuPositioningItem:current atLocation:NSEvent.mouseLocation inView:nil];
+}
+
+- (void)choose:(NSMenuItem *)item {
+    gConfig.plugin = (item.tag >= 0) ? gPlugins[item.tag] : (tGmPlugin){
+        0
+    };
+    gm_draw_set_notice(NULL);
+    apply_running();
+}
+@end
+
+static GmPluginMenu * gPluginMenu = nil;
 
 static bool panel_paused(void * user) {
     (void)user;
@@ -168,6 +279,11 @@ static bool panel_click(void * user, double x, double y) {
 
         case eGmEditInsertEditor:
             show_insert_editor();
+            return true;
+
+        case eGmEditInsertMenu:
+            // after this click is done with, not inside it: the menu runs its own loop until it closes
+            [gPluginMenu performSelector:@selector(offer) withObject:nil afterDelay:0.0];
             return true;
 
         case eGmEditDisplay:
@@ -206,6 +322,19 @@ static const tSynthLibPanel gPanel = {
     (void)notification;
     gm_settings_load(&gConfig, &gRunning);
     gm_insert_on_close(close_insert_editor);
+    gPluginMenu = [[GmPluginMenu alloc] init];
+
+    // gmInsert notes §5
+    tGmPlugin last;
+
+    if (gm_insert_crashed(&last)) {
+        char notice[200];
+
+        snprintf(notice, sizeof(notice), "%.100s stopped the app while loading, so it was left out", last.name);
+        gm_draw_set_notice(notice);
+        memset(&gConfig.plugin, 0, sizeof(gConfig.plugin));
+        gm_settings_save(&gConfig, gRunning);
+    }
 
     NSRect rect = NSMakeRect(0, 0, GM_CANVAS_W, GM_CANVAS_H);
 

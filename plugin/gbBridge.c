@@ -368,8 +368,28 @@ static void gb_send_controller(tGbBridge * self, uint32_t id, double value, uint
     gb_midi_send_at(destination, message, 3, hostTime);
 }
 
+// notes §79 - how far past the host's own steady pace this call asks for audio, in frames
+static double gb_frames_ahead(tGbBridge * self, int32_t frames) {
+    double usual   = (double)((self->observedMaxFrames > 0) ? self->observedMaxFrames : self->hostMaxFrames);
+    double elapsed = gb_frames_between(self, self->paceHostTime, self->blockActualHostTime);
+    double before  = self->paceAhead - elapsed;      // below 0: a late one
+    double follow  = elapsed * GB_PACE_FOLLOW;
+
+    if ((self->paceHostTime == 0) || (fabs(before) > (usual * GB_PACE_RESTART))) {
+        before = 0.0;                                // a start, or a stop in between
+    } else {
+        before = (before < 0.0) ? fmin(before + follow, 0.0) : fmax(before - follow, 0.0);
+    }
+    self->paceHostTime = self->blockActualHostTime;
+    self->paceAhead    = before + (double)frames;
+
+    return self->paceAhead;
+}
+
 // notes §16
 static void gb_observe_burst(tGbBridge * self, int32_t frames) {
+    double ahead = gb_frames_ahead(self, frames);
+
     // notes §17
     self->burstBefore = self->blockStartsCycle ? 0 : self->burstFrames;
 
@@ -378,15 +398,19 @@ static void gb_observe_burst(tGbBridge * self, int32_t frames) {
     }
 
     if (self->blockStartsCycle) {
-        // notes §18
+        // notes §18, §79
         uint32_t ceiling = (self->hostMaxFrames > 0) ? (self->hostMaxFrames * 4) : 8192;
 
-        if ((self->burstFrames > self->observedMaxFrames) && (self->burstFrames <= ceiling)) {
-            self->observedMaxFrames = self->burstFrames;
+        uint32_t needed  = (uint32_t)fmin((double)self->burstFrames, ceil(fmax(self->burstAhead, 0.0)));
+
+        if ((needed > self->observedMaxFrames) && (needed <= ceiling)) {
+            self->observedMaxFrames = needed;
         }
         self->burstFrames = (uint32_t)frames;
+        self->burstAhead  = ahead;
     } else {
         self->burstFrames += (uint32_t)frames;
+        self->burstAhead   = fmax(self->burstAhead, ahead);
     }
 }
 
@@ -664,6 +688,17 @@ static void gb_worker_loop(tGbBridge * self) {
 
         if (atomic_load(&self->retuneState) == eRetuneRequested) {
             gb_retune(self);
+        }
+
+        // notes §79
+        if ((unsigned)atomic_load(&self->resyncs) != self->resyncsLogged) {
+            self->resyncsLogged = (unsigned)atomic_load(&self->resyncs);
+
+            if (self->resyncsLogged != 0) {
+                synthlib_log_line("buffer started again (%u so far): %u underruns, setpoint %.0f, host %u of %u frames per callback",
+                                  self->resyncsLogged, atomic_load(&self->ring.underflows), atomic_load(&self->snapSetpoint),
+                                  self->observedMaxFrames, self->hostMaxFrames);
+            }
         }
 
         if (atomic_exchange(&self->revertWanted, false)) {
@@ -2173,6 +2208,7 @@ void gb_bridge_render(tGbBridge * self, float ** out, const float *const * in, i
         // buffer and had to be rescued, which is exactly what should never happen.
         if (self->primed) {
             atomic_fetch_add(&self->resyncs, 1);
+            gb_wake_worker(self);          // which says so in the log - notes §79
         }
         self->primed = true;
     }

@@ -7,7 +7,7 @@ Built-but-unchecked work goes in to-test.md.
 Shared with the sibling projects
 
 - Need a pre-trim for going into the plugin.
-- Monitor insert BUILT 2026-10-16 (Helix Native, AU, gmInsert notes) - see to-test.md. Still open: a plug-in selector; its latency in the panel's figure; VST3 hosting (app only)
+- Monitor insert: any Audio Unit effect since 2026-12-22 (gmInsert notes) - see to-test.md. Still open: VST3 hosting (app only); more than one plug-in in a row
 - Option to show metering on all inputs on a device, to allow finding the in-use inputs as a stereo pair or mono.
 - Application needs to build as an XCode project, for debugging.
 - Align role BUILT 2026-10-09 (to-test): Extra Latency confirmed in Live by CT, now set automatically by an aligning instance on the recording track (gbAlign notes). Next: the instrument panel has no Extra row yet (generic parameters only)
@@ -19,6 +19,7 @@ Shared with the sibling projects
 
 Features
 
+- GUI overhaul (CT, 2026-12-22), plug-ins and Monitor: SynthLib's shaded buttons, dials and panels in place of the flat rows, laid out like the newer sibling plug-ins
 - BUILT 2026-09-09, not yet played through a synth - see to-test.md. Live routes into the instrument's aux bus (logged from Live itself), the passthrough and the parameter are in, vst3check covers the audio path, and the open question is whether the measured figure should be reported in full or with the host's own input path taken off it. The shape, for reference: a new "Capture source: Device | Host input" PARAMETER at the end of the id list - NOT a "Host" entry in the device slots, because those are positions in the device list and renumbering them silently repoints saved automation; reconfigure() opens nothing in that mode; gb_bridge_render() branches to a passthrough with the trim applied; reported latency becomes the measured offset with no pipeline term; and the panel greys device, rate, buffer, first channel and mono/stereo, along with the ring, drift and underrun figures, which would be meaningless rather than zero
 - GenBridge Monitor: BUILT 2026-10-08 (monitor/, ./do-monitor, in the release) - see to-test.md. Still open:
 - Monitor: tighten the setpoint floor - its 2 x RESAMPLER_TAPS term (128 frames, 2.7 ms) is likely needed only after a resync, when the resampler has no history; prime it instead and test the shorter floor for dropouts (gmEngine notes §3)

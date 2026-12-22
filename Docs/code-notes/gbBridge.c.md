@@ -1023,3 +1023,28 @@ CoreMIDI's setup notification (`gb_midi_watch()`) - now send `gbTitles`, and the
 answers with `synthlib_plugin_param_titles_changed()`: VST3 `restartComponent(kParamTitlesChanged)`,
 an Audio Unit's ParameterList listeners. The MIDI notification also wakes the worker, so an
 awaited destination (§76) is adopted at once rather than at the next one-second look.
+
+## 79. what a late callback does not mean (`gb_frames_ahead()`, `burstAhead`)
+
+FIXED 2026-12-22. A host that is held up for one callback hands over the late one and the next almost
+together. Counted as frames in one burst (§16) that reads as a callback twice the size, so the buffer was
+retuned UP: 5 to 20 ms of silence, and a latency change, which makes the host redo its delay compensation.
+Found from "changing the tempo wildly makes GenBridge glitch": a host busy with a tempo change is late.
+
+THE RING NEVER NEEDED IT. It went on filling while the host was late, so what the buffer has to cover is not
+how many frames arrive together but how far they run AHEAD OF THE HOST'S OWN PACE. `paceAhead` is that: the
+frames handed over, less the time passed. On time, 256 a callback peaks at 256; four blocks of 128 back to
+back peak at 512; a late callback starts below 0 and it and the next still peak at 256. A burst now counts as
+the smaller of its frames and that peak.
+
+The pace may wander by GB_PACE_FOLLOW, 0.4% of the time passed, in either direction: enough for two clocks
+that disagree, and to forget frames a host dropped within a second or so. It is a constant rate on purpose -
+forgiving a share of the lateness grew the figure a little with every late call, a glitch each time.
+
+Checked with this file run against a simulated host and device, 40 ppm apart, 20 s each: steady blocks,
+blocks split at random, callbacks late by 0.3 to 2.5 blocks, late and split together, and four small blocks a
+callback under a heavy load. Every one now has the one retune of the first two seconds and no underrun; a
+host that really does go from 256 to 512 is still followed, once.
+
+EVERY RESTART OF THE BUFFER IS LOGGED, by the worker, with the underruns, the setpoint and the host's sizes
+("buffer started again").

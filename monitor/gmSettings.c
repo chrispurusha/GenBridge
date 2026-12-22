@@ -57,6 +57,8 @@ void gm_settings_load(tGmConfig * config, bool * running) {
     char   path[1200];
     char   line[600];
     FILE * f;
+    bool   helix  = false;
+    bool   chosen = false;
 
     gm_settings_defaults(config, running);
     settings_path(path, sizeof(path), false);
@@ -96,7 +98,14 @@ void gm_settings_load(tGmConfig * config, bool * running) {
         } else if (strcmp(line, "intrim") == 0) {
             config->inTrim = atof(value);
         } else if (strcmp(line, "helix") == 0) {
-            config->insert = (atoi(value) != 0);
+            helix = (atoi(value) != 0);
+        } else if (strcmp(line, "plugin") == 0) {
+            int used = 0;
+
+            if (sscanf(value, "%8x %8x %8x %n", &config->plugin.type, &config->plugin.subType, &config->plugin.maker, &used) >= 3) {
+                snprintf(config->plugin.name, sizeof(config->plugin.name), "%s", value + used);
+            }
+            chosen = true;
         } else if (strcmp(line, "inrate") == 0) {
             config->inRate = atof(value);
         } else if (strcmp(line, "trim") == 0) {
@@ -106,6 +115,13 @@ void gm_settings_load(tGmConfig * config, bool * running) {
         }
     }
     fclose(f);
+
+    // notes §2 - from when Helix Native was the only one
+    if (helix && !chosen) {
+        config->plugin = (tGmPlugin){
+            .type = 'aumf', .subType = '6HPA', .maker = 'LSIX', .name = "Line 6: Helix Native"
+        };
+    }
 
     if ((config->trim < 0.0) || (config->trim > (double)trim_gain(1.0))) {
         config->trim = 1.0;
@@ -126,8 +142,9 @@ void gm_settings_save(const tGmConfig * config, bool running) {
     if (f == NULL) {
         return;
     }
-    fprintf(f, "in=%s\nout=%s\ninfirst=%u\ninch=%u\noutfirst=%u\noutch=%u\nframes=%u\nsafetyms=%.1f\ninrate=%.0f\nhelix=%d\nintrim=%.3f\ntrim=%.3f\nrunning=%d\n",
+    fprintf(f, "in=%s\nout=%s\ninfirst=%u\ninch=%u\noutfirst=%u\noutch=%u\nframes=%u\nsafetyms=%.1f\ninrate=%.0f\nplugin=%08x %08x %08x %s\nintrim=%.3f\ntrim=%.3f\nrunning=%d\n",
             config->inUid, config->outUid, config->inFirst, config->inChannels, config->outFirst,
-            config->outChannels, config->frames, config->safetyMs, config->inRate, config->insert ? 1 : 0, config->inTrim, config->trim, running ? 1 : 0);
+            config->outChannels, config->frames, config->safetyMs, config->inRate, config->plugin.type, config->plugin.subType,
+            config->plugin.maker, config->plugin.name, config->inTrim, config->trim, running ? 1 : 0);
     fclose(f);
 }

@@ -187,6 +187,9 @@ and says so; it restores a size it changed only if nobody else is using the devi
 lowest delay in any start order, give the GenBridge plug-in the same Buffer for a device both use, and keep
 the DAW's own buffer small when the output is the DAW's device. One instance runs at a time.
 
+The Monitor can run one Audio Unit effect in the path, such as an amp simulator to play through with no DAW: click the Plug-in row to
+choose any installed one. Edit Plug-in opens its window, and each plug-in's settings are remembered.
+
 ## The plug-in
 
 ```

@@ -33,12 +33,15 @@ typedef enum {
     eGmEditTrim,         // trim only - applied live
     eGmEditRun,          // Start/Stop pressed
     eGmEditDisplay,      // the display toggle - pause or resume all drawing
-    eGmEditInsertEditor, // open Helix Native's own editor - gmInsert notes §4
+    eGmEditInsertEditor, // open the plug-in's own editor - gmInsert notes §4
+    eGmEditInsertMenu,   // the Plug-in row: the app offers its menu - gmInsert notes §6
 } tGmEdit;
 
 void gm_draw_init(void);
 void gm_draw_set_mouse(double x, double y);
 bool gm_draw_menu_active(void);
+// a line about the plug-in, until it is given NULL
+void gm_draw_set_notice(const char * text);
 void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, int pixelWidth, int pixelHeight);
 // Edits config in place and says what kind of change it was.
 tGmEdit gm_draw_click(tGmConfig * config, bool running, double x, double y);

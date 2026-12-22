@@ -26,10 +26,20 @@
 
 #include <AudioToolbox/AudioToolbox.h>
 
-// notes §1 - Helix Native, as an Audio Unit in the monitor's path. All main thread but gm_insert_process().
-bool gm_insert_available(void);                            // installed
-bool gm_insert_open(double rate, uint32_t maxFrames);      // the monitor's output rate and largest block
+#include "gmEngine.h"
+
+// notes §1 - an Audio Unit effect in the monitor's path. All main thread but gm_insert_process().
+#define GM_PLUGIN_MAX    (1024)
+int gm_insert_list(tGmPlugin * out, int max);              // every effect installed, by name
+bool gm_insert_chosen(const tGmPlugin * plugin);           // anything but none
+bool gm_insert_available(const tGmPlugin * plugin);        // installed
+// the monitor's output rate and largest block
+bool gm_insert_open(const tGmPlugin * plugin, double rate, uint32_t maxFrames);
 void gm_insert_close(void);                                // saves its state first
+double gm_insert_latency(void);                            // seconds, as it reports now
+// notes §5 - the plug-in that was loading when the app last went, if it never finished
+bool gm_insert_crashed(tGmPlugin * plugin);
+void gm_insert_settled(void);                              // it has loaded and run for a moment
 bool gm_insert_is_open(void);
 AudioUnit gm_insert_unit(void);                            // for its editor; NULL while closed
 

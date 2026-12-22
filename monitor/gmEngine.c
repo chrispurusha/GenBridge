@@ -163,7 +163,7 @@ static void output_callback(void * user, const float * input, float * output, ui
     }
     resampler_process(&e->resampler, e->mix, frames, ratio);
 
-    // notes §9 - the input trim sets the level Helix Native sees; with no insert it folds into the output gain
+    // notes §9 - the input trim sets the level the plug-in sees; with no insert it folds into the output gain
     float    inGain     = (float)atomic_load(&e->inTrim);
 
     // gmInsert notes §2 - Helix Native, stereo, after the resampler and before the output trim
@@ -398,10 +398,10 @@ static void open_engine(void) {
     }
 
     // gmInsert notes §1 - loaded before the devices start, so the output never races its arrival
-    if (gConfig.insert && gm_insert_available()) {
+    if (gm_insert_chosen(&gConfig.plugin)) {
         e->fxLeft       = (float *)calloc(GM_MAX_CALLBACK, sizeof(float));
         e->fxRight      = (float *)calloc(GM_MAX_CALLBACK, sizeof(float));
-        e->insert       = (e->fxLeft != NULL) && (e->fxRight != NULL) && gm_insert_open(e->outRate, GM_MAX_CALLBACK);
+        e->insert       = (e->fxLeft != NULL) && (e->fxRight != NULL) && gm_insert_open(&gConfig.plugin, e->outRate, GM_MAX_CALLBACK);
         e->insertFailed = !e->insert;
     }
     tDriftConfig drift      = drift_default_config();
@@ -469,6 +469,8 @@ void gm_engine_set_input_trim(double trim) {
 }
 
 void gm_engine_poll(void) {
+    gm_insert_settled();
+
     if (!atomic_exchange(&gListChanged, false)) {
         return;
     }
@@ -501,7 +503,8 @@ void gm_engine_status(tGmStatus * out) {
         out->outPeak[c] = atomic_exchange(&e->outPeak[c], 0.0f);
     }
 
-    out->latencyMs      = e->latencyMs;
+    out->insertMs       = e->insert ? (1000.0 * gm_insert_latency()) : 0.0;    // asked each time: it may change
+    out->latencyMs      = e->latencyMs + out->insertMs;
     out->bridgeMs       = e->bridgeMs;
     out->fillFrames     = atomic_load(&e->fill);
     out->setpointFrames = e->setpoint;
