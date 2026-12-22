@@ -227,7 +227,9 @@ semver git tags, output to the Desktop, and it never creates the tag. It builds 
 `--no-install` so cutting a release cannot replace the copies you are testing with, checks the
 version reached both `Info.plist`s and both binaries and that the Audio Unit lists both components,
 ships both formats, and refuses to ship without the licence notices FreeType and the VST3 SDK
-require - see `THIRD_PARTY.md`.
+require - see `THIRD_PARTY.md`. It then runs `./do-release-linux` at the same version, which writes
+`GenBridge-<version>-linux.tar.gz`: the VST3 for x86_64 and aarch64 Linux, experimental, without the monitor app
+(`GENBRIDGE_RELEASE_SKIP_LINUX=1` leaves it out).
 
 Built the way G2-Edit's is: a script rather than an Xcode target, against `pluginterfaces/` only,
 with no CMake, no vstgui and no `public.sdk` helper classes beyond the handful of translation units

@@ -20,7 +20,11 @@
 
 // notes §1
 
+#if defined (__linux__)
+#include "prefs.h"
+#else
 #include <CoreFoundation/CoreFoundation.h>
+#endif
 #include <mach/mach_time.h>
 
 #include <stdatomic.h>
@@ -948,6 +952,18 @@ static void * gb_create_view(const tSynthLibPluginDesc * desc, void * inst, doub
 // THE MACHINE'S REMEMBERED WIDTH, the starting point for an editor a project has never opened - a VST3
 // project remembers its own on top of this. CFPreferences because it is the one store a plug-in can
 // write from inside any host, sandboxed or not.
+#if defined (__linux__)
+static long gb_editor_width_load(void) {
+    prefs_init("GenBridge");
+    return prefs_get_int("editorWidth", 0);
+}
+
+static void gb_editor_width_save(long width) {
+    prefs_init("GenBridge");
+    prefs_set_int("editorWidth", width);
+}
+
+#else
 #define GB_PREFS_APP      CFSTR("com.chrispurusha.genbridge")
 #define GB_PREFS_WIDTH    CFSTR("editorWidth")
 
@@ -972,6 +988,7 @@ static void gb_editor_width_save(long width) {
         CFRelease(value);
     }
 }
+#endif
 
 // ------------------------------------------------------------------------------------------------
 // The descriptors

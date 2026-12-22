@@ -1,0 +1,5 @@
+# The Linux build's sources are do-plugin's SOURCES with the files below left out, and every .c in platform/linux/ added.
+# It needs -I ../SynthLib/platform/linux (CoreAudio/HostTime.h, mach/mach_time.h) and libasound.
+#
+# left out                       its Linux version
+plugin/gbMidi.c                  platform/linux/gbMidiAlsa.c

@@ -1,0 +1,56 @@
+GenBridge for Linux (experimental)
+==================================
+
+WHAT IS IN HERE
+
+  GenBridge.vst3
+                  the VST3 plug-in
+  LICENSE         the GNU General Public License, version 3
+  Licences/       the licences of what it uses
+
+GenBridge captures audio from a device your music program is NOT using - a
+synth's own USB output, a second interface - and plays it into a track, in sync
+with the project. It appears as two devices: GenBridge, an audio effect, and
+GenBridge Instrument, which also sends MIDI out and measures how late the synth
+answers. GenBridge Monitor, the small Mac app, has no Linux version.
+
+How to use it is in the README at https://github.com/chrispurusha/GenBridge .
+
+INSTALLING
+
+Each .vst3 is a FOLDER holding the builds for both kinds of machine; the host
+picks its own. Copy it, whole, into ~/.vst3 and rescan the plug-ins:
+
+  mkdir -p ~/.vst3
+  cp -r GenBridge.vst3 ~/.vst3/
+
+WHAT IT NEEDS
+
+A VST3 host, and:
+
+A desktop with X11 or XWayland (any current Ubuntu, Debian or Fedora desktop),
+OpenGL, ALSA, and glibc 2.31 or later: Ubuntu 20.04, Debian 11, Fedora 32 and
+anything newer. Most desktops have all of it already. If something is missing,
+on Ubuntu or Debian:
+
+  sudo apt install libgl1 libx11-6 libasound2 fonts-liberation
+
+(libasound2t64 in place of libasound2 on Ubuntu 24.04 and later.) The text is
+drawn in Arial if it is installed, otherwise in Liberation Sans or DejaVu Sans.
+
+HOW FAR IT HAS BEEN TRIED
+
+The ARM build has been run in a virtual machine. The Intel and AMD build is made
+from the same source but has not been run yet. It
+opens in REAPER, and its audio layer has recorded from a USB interface; bridging
+a device into a track has not been checked. Check for Updates does not work on
+Linux yet.
+
+LICENCES
+
+GenBridge is free software under the GNU General Public License version 3:
+https://github.com/chrispurusha/GenBridge . It uses miniaudio (public domain /
+MIT No Attribution), FreeType (FTL) and
+Steinberg's VST3 SDK (MIT); their licences are in the Licences folder. Portions
+of this software are copyright (C) The FreeType Project (www.freetype.org). All
+rights reserved. VST is a trademark of Steinberg Media Technologies GmbH.

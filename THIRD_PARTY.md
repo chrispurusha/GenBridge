@@ -14,6 +14,9 @@ script alone — the two disagree, and the binary is the thing that ships.
 
 ## In the shipped binary
 
+The Linux `GenBridge.vst3` also carries **miniaudio** (0.11.25, https://github.com/mackron/miniaudio; public domain or MIT No
+Attribution, at the user's choice; `SynthLib/ThirdParty/miniaudio`), for audio devices. The Mac's does not.
+
 ### FreeType 2 (statically linked)
 
 - **Version bundled**: 2.14.3

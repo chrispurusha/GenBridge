@@ -24,6 +24,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined (__linux__)
+#include <CoreAudio/HostTime.h>
+#define clock_gettime_nsec_np(clock)    AudioGetCurrentHostTime()    // nanoseconds, monotonic
+#endif
 
 #include "gbAlign.h"
 #include "gbParams.h"
@@ -721,7 +725,11 @@ static void analyse(tGbAlignReceiver * r) {
 
 static void * align_thread(void * unused) {
     (void)unused;
+#if defined (__linux__)
+    pthread_setname_np(pthread_self(), "GenBridge align");
+#else
     pthread_setname_np("GenBridge align");
+#endif
     pthread_mutex_lock(&gLock);
 
     while (!gThreadStop) {

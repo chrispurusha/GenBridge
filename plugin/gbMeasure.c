@@ -23,6 +23,9 @@
 
 #include <math.h>
 #include <stdio.h>
+#if defined (__linux__)
+#include <stdlib.h>
+#endif
 #include <string.h>
 
 #include <CoreAudio/HostTime.h>
