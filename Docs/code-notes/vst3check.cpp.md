@@ -18,7 +18,7 @@ for the same reason.
 
 WHAT IT PROVES, AND WHAT IT DOES NOT. Passing every check here does not mean a DAW will accept
 the plug-in. An earlier version of vst3host asked only for IPluginFactory and so never noticed
-that IPluginFactory2 was missing - which is precisely what Ableton rejected G2-Edit for.
+that IPluginFactory2 was missing - which is precisely what Ableton rejected G2Alike for.
 ~/Library/Preferences/Ableton/Live */Log.txt remains the last word on a rejection.
 
 ```
@@ -316,14 +316,14 @@ controller which one, over IConnectionPoint.
 Same code, registered a second time with its own identity, category and bus layout. An
 instrument has NO audio input, which a host only tolerates because IPluginFactory2 declares
 the subcategory - with the bare "Audio Module Class" a host assumes effect, looks for the
-input an effect must have, and refuses to load. That is the trap G2-Edit fell into.
+input an effect must have, and refuses to load. That is the trap G2Alike fell into.
 
 ## 29. in `main()`
 
 ONE AUDIO INPUT, AND IT MUST BE A SIDE-CHAIN. This said "no audio input bus" until
 2026-09-09, which was the right assertion while there was none: a MAIN input on an
 instrument makes a host go looking for a source and refuse the plug-in when there is
-none, which is the trap G2-Edit fell into.
+none, which is the trap G2Alike fell into.
 
 The instrument now declares one for the External-Instrument mode - the host's own
 interface input, passed through and timed. What protects against the old trap is no

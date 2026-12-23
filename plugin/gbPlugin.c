@@ -282,7 +282,8 @@ static bool gb_param_info_cb(const tSynthLibPluginDesc * desc, void * inst, uint
     out->stepCount         = info.stepCount;
     out->defaultNormalized = info.defaultNormalized;
     out->midiControl       = SYNTHLIB_MIDI_NONE;        // midiMapping() decides, per channel
-    out->flags             = SYNTHLIB_PARAM_NO_SAVE |
+    // The bridge's own state holds every other parameter; the bypass is the wrapper's to save (params notes §7)
+    out->flags             = ((info.id == (uint32_t)kParamBypass) ? 0u : SYNTHLIB_PARAM_NO_SAVE) |
                              (info.automatable ? 0u : SYNTHLIB_PARAM_HIDDEN) |
                              (info.list ? SYNTHLIB_PARAM_LIST : 0u) |
                              ((info.id == (uint32_t)kParamBypass) ? SYNTHLIB_PARAM_BYPASS : 0u);

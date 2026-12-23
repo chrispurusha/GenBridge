@@ -222,7 +222,7 @@ already fixed in the copy the host is not loading.
 
 A host that is already running keeps the copy it loaded until it rescans or restarts.
 
-`./do-release` packages a `.dmg` for a GitHub release - same interface as G2-Edit's, versions from
+`./do-release` packages a `.dmg` for a GitHub release - same interface as G2Alike's, versions from
 semver git tags, output to the Desktop, and it never creates the tag. It builds with
 `--no-install` so cutting a release cannot replace the copies you are testing with, checks the
 version reached both `Info.plist`s and both binaries and that the Audio Unit lists both components,
@@ -231,7 +231,7 @@ require - see `THIRD_PARTY.md`. It then runs `./do-release-linux` at the same ve
 `GenBridge-<version>-linux.tar.gz`: the VST3 for x86_64 and aarch64 Linux, experimental, without the monitor app
 (`GENBRIDGE_RELEASE_SKIP_LINUX=1` leaves it out).
 
-Built the way G2-Edit's is: a script rather than an Xcode target, against `pluginterfaces/` only,
+Built the way G2Alike's is: a script rather than an Xcode target, against `pluginterfaces/` only,
 with no CMake, no vstgui and no `public.sdk` helper classes beyond the handful of translation units
 that do nothing but instantiate interface IDs and FUnknown's own helpers. The Audio Unit needs
 nothing but the system frameworks. The bridge core is compiled in unchanged - the resampler and the drift loop from
@@ -240,7 +240,7 @@ too. Only the CLI itself and the self-test stay behind.
 
 **The plug-in is C, and none of it is either format.** The formats are SynthLib's shared wrappers in
 `SynthLib/plugin/` - the VST3 COM plumbing, the Audio Unit's C interface and both editor windows -
-the same ones G2-Edit's plug-in uses, and `plugin/gbPlugin.c` is the whole of GenBridge's side: two
+the same ones G2Alike's plug-in uses, and `plugin/gbPlugin.c` is the whole of GenBridge's side: two
 variants, a parameter description, and what a block, a note or a saved state turns into. What
 GenBridge *does* is in `plugin/gbBridge.c` (the device, the ring, the clock),
 `plugin/gbMeasure.c` (the round-trip measurement), `plugin/gbState.c` (the saved format),
@@ -251,7 +251,7 @@ belong in the wrapper.
 
 `tools/do-vst3host` builds two harnesses for exercising the plug-in outside a DAW:
 
-- **`vst3host`** opens a window and shows the editor view. Copied from G2-Edit, whose own copy was
+- **`vst3host`** opens a window and shows the editor view. Copied from G2Alike, whose own copy was
   written into a scratchpad twice and lost twice.
 - **`vst3check`** is headless and answers different questions - factory shape, state round trips,
   whether activation really opens a device. It reports pass/fail and returns non-zero on failure, so
@@ -259,7 +259,7 @@ belong in the wrapper.
 
 Neither proves a DAW will accept the plug-in. An earlier version of `vst3host` asked only for
 `IPluginFactory` and so never noticed `IPluginFactory2` was missing, which is exactly what Ableton
-rejected G2-Edit for. `~/Library/Preferences/Ableton/Live */Log.txt` names a rejection cause
+rejected G2Alike for. `~/Library/Preferences/Ableton/Live */Log.txt` names a rejection cause
 precisely and remains the last word.
 
 Both are plug-in agnostic and shared with the sibling projects, so they eventually want a home of
@@ -283,9 +283,9 @@ track; the instrument does that *and* sends MIDI out, so a hardware synth can be
 and recorded back as one device.
 
 The effect came first, and its category was chosen to dodge a trap: an effect *has* an input bus, so
-the "no valid audio input bus" rejection that forced G2-Edit into `IPluginFactory2` with
+the "no valid audio input bus" rejection that forced G2Alike into `IPluginFactory2` with
 `kInstrumentSynth` never arises. The input is declared and ignored. The instrument has to face that
-question head-on, and answers it the way G2-Edit did - `Instrument|Synth`, which is the string known
+question head-on, and answers it the way G2Alike did - `Instrument|Synth`, which is the string known
 to work here. `Instrument|External` is the literal description ("External Instrument (wrapped
 Hardware)") and would be more honest, but a plug-in that loads beats one that is better described.
 
@@ -302,7 +302,7 @@ detects `kOffline`, logs it, and the panel says "host is rendering offline - bou
 rather than leaving a quiet empty render to be puzzled over. The workaround is to record the track
 onto an audio track in real time and export that.
 
-Processor and controller are separate registered classes, for the reason G2-Edit found the hard way:
+Processor and controller are separate registered classes, for the reason G2Alike found the hard way:
 Ableton instantiates the class named by `getControllerClassId()` and will not ask the component for
 `IEditController`.
 

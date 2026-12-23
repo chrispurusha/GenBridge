@@ -85,7 +85,7 @@ bool gb_param_info(int32_t index, bool instrument, tGbParamInfo * out) {
     // notes §1
     out->automatable = true;
 
-    // notes §5, §6 - a registration index, not an id: the extra latency and the role sit between the
+    // gbParams.h notes §5, §6 - a registration index, not an id: the extra latency and the role sit between the
     // shared and the instrument-only entries, their ids after them all
     int32_t which = (index == GB_BYPASS_INDEX(instrument)) ? (int32_t)kParamBypass
                     : (index == GB_EXTRA_LATENCY_INDEX) ? (int32_t)kParamExtraLatency

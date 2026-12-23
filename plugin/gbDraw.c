@@ -90,7 +90,7 @@ bool gb_draw_menu_active(void) {
 
 // What a menu selection produced, picked up by gb_draw_click() on the click that made it. The action
 // callback carries only an index, so the menu that is open has to be recorded alongside it - the
-// same "keep it in your own app-local struct" arrangement contextMenu.h describes for G2-Edit.
+// same "keep it in your own app-local struct" arrangement contextMenu.h describes for G2Alike.
 static tGbEdit   gMenuFor    = eGbEditNone;
 static int       gMenuChoice = -1;
 
@@ -852,7 +852,7 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
     set_render_height(pixelHeight);
 
     // The logical canvas is fixed, so the panel is the same shape whatever size the host makes the
-    // window - the whole layout simply scales. G2-Edit maps onto a 1280 unit canvas because that is
+    // window - the whole layout simply scales. G2Alike maps onto a 1280 unit canvas because that is
     // the width its patch area was designed at; this panel has its own, much smaller, one.
     gGlobalGuiScale = (double)pixelWidth / GB_CANVAS_W;
 

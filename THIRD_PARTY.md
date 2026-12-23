@@ -63,7 +63,7 @@ Listed because `SynthLib/THIRD_PARTY.md` covers them and they are easy to assume
 | Library | Why it is absent |
 |---|---|
 | **GLFW** (zlib/libpng) | Compiled out by `G2_VST3_BUILD`. A plug-in is handed a window by its host and never creates one. Confirmed: zero GLFW strings and zero undefined GLFW symbols in the binary. |
-| **libusb** (LGPL v2.1) | Used by G2-Edit to talk to a Nord G2. GenBridge speaks CoreAudio and CoreMIDI and never links it. |
+| **libusb** (LGPL v2.1) | Used by G2Alike to talk to a Nord G2. GenBridge speaks CoreAudio and CoreMIDI and never links it. |
 
 Everything else the plug-in links is an Apple system framework: CoreAudio, CoreMIDI,
 CoreFoundation, Cocoa/AppKit, Metal, QuartzCore, OpenGL, libc++, libobjc, libSystem.

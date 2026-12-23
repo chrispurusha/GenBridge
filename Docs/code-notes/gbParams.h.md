@@ -105,8 +105,9 @@ wrapper reports as `kIsBypass`, so a host's bypass button drives this parameter 
 host deciding on its own what a bypassed bridge sounds like. On both variants, and registered
 LAST on each (`GB_BYPASS_INDEX`) - after the role on the effect, after the test note's
 neighbours on the instrument - so no existing registration index moves. Its id is new and at the
-end of the enum, so nothing saved changes meaning; it is NO_SAVE like everything else here, the
-host keeps its own bypass state.
+end of the enum, so nothing saved changes meaning. It is the one parameter the shared wrapper saves
+(2026-12-23): the host does not keep it for a plug-in that declares it, and a project saved with the
+bridge bypassed reopened with it sounding. Everything else is in the bridge's own state.
 
 What it does, all in gbPlugin.c: the bridge still renders - into scratch, so the ring keeps
 draining and the drift loop keeps its lock, and un-bypassing is instant rather than a resync -

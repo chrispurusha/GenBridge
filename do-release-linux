@@ -9,15 +9,16 @@
 # Writes ONE .tar.gz, GenBridge-<version>-linux.tar.gz: GenBridge.vst3 (both architectures in one bundle),
 # "Read Me First.txt", LICENSE and Licences/. Not the monitor app, which has no Linux version.
 # ./do-release runs this after the .dmg. Never creates or pushes the tag. Needs zig and the Linux sysroot
-# (../SynthLib/Docs/build.md, "Linux"); the version, checks and packing are ../SynthLib/tools/releaseLinux.zsh.
+# (../SynthLib/Docs/build.md, "Linux"); the version, checks and packing are ../SynthLib/tools/release.zsh.
 
 set -e
 cd ${0:a:h}
-source ../SynthLib/tools/releaseLinux.zsh
+source ../SynthLib/tools/release.zsh
 
 release_begin GenBridge "$@"
-release_plugins .
+release_linux_plugins .
 release_plugin_licences
-cp LICENSE "$STAGE/$ARCHIVE/"
+cp LICENSE "$RELEASE_DIR/"
 release_read_me "platform/linux/Read Me First.txt"
 release_pack
+release_tag_hint

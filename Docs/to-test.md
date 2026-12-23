@@ -75,7 +75,7 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
   are gone; plugin/gbPlugin.c describes the bridge to SynthLib/plugin/, and ./do-plugin builds
   GenBridge.vst3 and GenBridge.component (aufx GBfx CPur, aumu GBin CPur). Checked offline:
   tools/vst3check 91/91, auval clean on both components, both editors open in tools/vst3host and in
-  G2-Edit's tools/auhost. STILL TO CHECK in Live: (1) an existing set reopens on the same devices, MIDI
+  G2Alike's tools/auhost. STILL TO CHECK in Live: (1) an existing set reopens on the same devices, MIDI
   destination and offset - the class ids are unchanged and the saved state is byte-identical; (2) two
   instances on two tracks each show their OWN figures and their own values; (3) Measure arms and
   re-arms; (4) the editor comes back at the size each set left it; (5) pedal, bend and mod wheel
@@ -165,9 +165,9 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
 - Hot-plug watcher (device_watch_list, poc/device.c) - never exercised with a device actually appearing or vanishing; also confirm several GenBridge instances in one set all react
 - Panel "waiting for <name>" header and the Device row showing the saved name - the code path was never rendered, since no absent-device state was reachable in vst3host
 - Editor resize: bottom-edge drag should no longer fight back, and the CONTENTS should follow the window continuously rather than snapping at the end - the view-follows-parent half is proven (vst3host, parent grown with no onSize call), the no-implicit-animation half is not; needs a real live drag
-- SynthLib CATransaction change affects G2-Edit and SynthPatchLibEdit too, both of which resize a real window - check neither has picked up a redraw or scaling fault
+- SynthLib CATransaction change affects G2Alike and SynthPatchLibEdit too, both of which resize a real window - check neither has picked up a redraw or scaling fault
 - Whole window jumping to another size and back mid-drag: not seen since checkSizeConstraint() was made history-free (CT, 2026-09-01, "no longer seems to be oscillating"). Intermittent to begin with, so keep an eye on it - if it returns, touch /tmp/genbridge-log, reproduce, and read the [editor] lines in /tmp/genbridge.log
-- Untried lead if it is still rough: gPresentInTransaction is TRUE for the plug-in and FALSE for G2-Edit, so only the plug-in blocks on waitUntilScheduled inside AppKit's drag loop - try the async present path, accepting that geometry and content then decouple
+- Untried lead if it is still rough: gPresentInTransaction is TRUE for the plug-in and FALSE for G2Alike, so only the plug-in blocks on waitUntilScheduled inside AppKit's drag loop - try the async present path, accepting that geometry and content then decouple
 - attached() asking for the remembered size through plugFrame->resizeView() - does nothing in a host that honours getSize(), so it needs a host that does not
 - Editor stops repainting when it cannot be seen (gbView.m): start/stop plumbing traced under vst3host, but the OCCLUSION TRANSITION itself was never scripted - minimise the plug-in window in a real host and watch Activity Monitor
 - Editor size remembered across sessions - round-trips in vst3check, but hosts differ over when they call controller setState/getState and some manage window size themselves; needs a real Ableton session closed and reopened

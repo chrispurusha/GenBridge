@@ -65,7 +65,7 @@ block rather than latching it keeps the decision in one place and costs a pointe
 
 The device UID is stored in the project, NOT the audio. Reopening a session should pick up
 whatever the named device is now, not a frozen copy of what it was - the same reasoning as
-G2-Edit's plug-in storing a patch PATH.
+G2Alike's plug-in storing a patch PATH.
 
 ## 7. `tGbActive`
 

@@ -1,381 +1,45 @@
 #!/bin/zsh
-
-# Builds universal (arm64 + x86_64) GenBridge.vst3 and GenBridge.component and
-# packages them as a .dmg ready to attach to a GitHub release.
 #
-# Versions are semver: V<major>.<minor>.<patch>-beta.<n>. The .dmg is normally
-# built BEFORE the tag exists, so name the part you are bumping and the next
-# version is worked out from the newest existing tag:
+# do-release - builds GenBridge for a Mac release, universal: the VST3, the Audio Unit and GenBridge Monitor, into
+# GenBridge-<version>.dmg, then the Linux one at the same version (GENBRIDGE_RELEASE_SKIP_LINUX=1 leaves it out).
 #
-#   ./do-release beta      V0.1.0-beta.6 -> V0.1.0-beta.7   (the usual one)
-#   ./do-release patch     V0.1.0-beta.6 -> V0.1.1-beta.1
-#   ./do-release minor     V0.1.0-beta.6 -> V0.2.0-beta.1
-#   ./do-release major     V0.1.0-beta.6 -> V1.0.0-beta.1
-#   ./do-release final     V0.1.0-beta.6 -> V0.1.0           (drops -beta.n)
-# From a finished version, patch, minor and major give a finished one: V1.1.1 -> V1.1.2, V1.2.0, V2.0.0.
+#   ./do-release beta|patch|minor|major|final   the next version, from the newest tag
+#   ./do-release 0.9.0-rc1                      a version as given; none reuses the newest tag
+#   ./do-release beta ~/tmp                     into a different directory (default: the Desktop)
 #
-#   ./do-release 0.9.0-rc1 an explicit version, used as given
-#   ./do-release           reuse the newest tag as-is (rebuild an old release)
-#   ./do-release beta ~/tmp any of the above, into a different directory
-#
-# Under semver, 0.x.y means the interface is still unstable - so bumping to 1.0.0
-# is a deliberate statement that it has settled, not just "the next big one".
-#
-# This script never creates or pushes the tag - it prints the git command for you
-# to run once you are happy with the .dmg.
-#
-# The .dmg lands on the Desktop by default - outside the repo, so it is easy to
-# drag onto a GitHub release and can never be committed by accident.
-#
-# WHAT IS DIFFERENT FROM G2-Edit's do-release, which this is modelled on:
-#
-#   - There is no application. GenBridge is a plug-in and nothing else, so the
-#     .dmg holds the plug-in in its two formats - a VST3 and an Audio Unit, each
-#     registering both the effect and the instrument - and there is no
-#     /Applications symlink to drag onto.
-#   - There is therefore no Xcode project and no xcodebuild. do-plugin is the
-#     whole build, which also means no separate "skip the plug-in" switch:
-#     skipping it would leave an empty disk image.
-#   - The version reaches the bundle through $GENBRIDGE_VERSION rather than
-#     MARKETING_VERSION, and is checked afterwards in BOTH the Info.plist and the
-#     compiled-in class info, because a host shows the user the latter.
-#
-# The plug-in is ad-hoc signed only. There is no paid Apple Developer membership
-# behind this project, so the .dmg is NOT notarized and a host may refuse to load
-# the plug-in until the quarantine flag is cleared. Instructions for that are
-# written into the .dmg as "Read Me First.txt" so they travel with the download.
+# Never creates or pushes the tag. Needs the VST3 SDK. Ad-hoc signed, so the Read Me says how to clear the quarantine. The
+# version, the builds, the checks and the packing are ../SynthLib/tools/release.zsh.
 
 set -e
-
-ARG_BUMP="$1"
-
-# Resolve a relative output path against the caller's directory, not the
-# project directory we are about to switch to.
-DIST="${2:-$HOME/Desktop}"
-DIST="${DIST:a}"
-
 cd ${0:a:h}
+source ../SynthLib/tools/release.zsh
 
-VST3_NAME="GenBridge.vst3"
-AU_NAME="GenBridge.component"
-MONITOR_NAME="GenBridge Monitor.app"
-VOL_NAME="GenBridge"
+release_begin GenBridge "$@"
+release_mac_plugins .
 
-# OUTSIDE THE PROJECT, AND REMOVED ON THE WAY OUT. Both halves matter, and the
-# reason is an afternoon lost on the sibling project MidiSyncTool.
-#
-# This used to build into build/release-tmp and leave it there. The result was a
-# SECOND GenBridge.vst3, correctly formed and identically named, sitting inside a
-# directory a host may well be scanning - and VST3 SCANNING RECURSES. The host
-# found both, loaded the stale one, and presented an old build with no indication
-# that anything was wrong. It reads exactly like a regression in the plug-in and
-# it is not: it is two bundles with one name.
-#
-# A temporary directory cannot be on any host's search path, and the trap removes
-# it whether the release succeeds, fails a check, or is interrupted. STAGE joins
-# the same trap further down rather than installing a second one on EXIT, which
-# would silently replace this one.
-DERIVED=$(mktemp -d)
-STAGE=""
-trap 'rm -rf "$DERIVED" "$STAGE"' EXIT
-
-# --- version -------------------------------------------------------------
-
-# Git tags are the source of truth. The 0.1.0 default baked into do-plugin is a
-# developer-build fallback and is deliberately ignored here.
-#
-# --sort=-v:refname orders by version rather than alphabetically, so beta.10 is
-# correctly newer than beta.9. --abbrev=0 on describe would give the tag nearest
-# HEAD, which is not the same thing once branches are involved.
-LATEST=$(git tag --list --sort=-v:refname 'V*' 2>/dev/null | head -1)
-NEW_TAG=""
-
-case "$ARG_BUMP" in
-    major|minor|patch|beta|final)
-        if [[ -z $LATEST ]]; then
-            echo "error: no existing V* tag to bump from." >&2
-            echo "       give an explicit version instead: ./do-release 0.1.0-beta.1" >&2
-            exit 1
-        fi
-
-        # V<major>.<minor>.<patch>[-beta.<n>]
-        if [[ ! $LATEST =~ '^[Vv]([0-9]+)\.([0-9]+)\.([0-9]+)(-beta\.([0-9]+))?$' ]]; then
-            echo "error: newest tag '$LATEST' is not V<n>.<n>.<n>[-beta.<n>]," >&2
-            echo "       so it cannot be bumped. Give an explicit version instead." >&2
-            exit 1
-        fi
-
-        MAJOR=$match[1]
-        MINOR=$match[2]
-        PATCH=$match[3]
-        BETA=$match[5]
-
-        case "$ARG_BUMP" in
-            major) MAJOR=$(( MAJOR + 1 )); MINOR=0; PATCH=0; BETA=${BETA:+1} ;;
-            minor) MINOR=$(( MINOR + 1 ));          PATCH=0; BETA=${BETA:+1} ;;
-            patch) PATCH=$(( PATCH + 1 ));                   BETA=${BETA:+1} ;;
-            beta)
-                if [[ -z $BETA ]]; then
-                    echo "error: '$LATEST' is finished, so it has no -beta.n to bump. For the next release use patch, minor or major;" >&2
-                    echo "       to start a beta series, give its first version, such as $MAJOR.$MINOR.$(( PATCH + 1 ))-beta.1." >&2
-                    exit 1
-                fi
-                BETA=$(( BETA + 1 ))
-                ;;
-            final) BETA="" ;;
-        esac
-
-        if [[ -n $BETA ]]; then
-            NEW_TAG="V$MAJOR.$MINOR.$PATCH-beta.$BETA"
-        else
-            NEW_TAG="V$MAJOR.$MINOR.$PATCH"
-        fi
-
-        if git rev-parse -q --verify "refs/tags/$NEW_TAG" >/dev/null; then
-            echo "error: tag $NEW_TAG already exists." >&2
-            exit 1
-        fi
-
-        VERSION="$NEW_TAG"
-        echo "==> version $VERSION ($ARG_BUMP bump from $LATEST)"
-        ;;
-
-    "")
-        if [[ -z $LATEST ]]; then
-            echo "error: no git tag found and no version given." >&2
-            echo "       try: ./do-release beta" >&2
-            exit 1
-        fi
-
-        VERSION="$LATEST"
-        echo "==> version $VERSION (reusing newest tag)"
-
-        # Only meaningful when reusing an existing tag. When bumping, HEAD being
-        # ahead of the previous tag is the whole point.
-        if [[ -n $(git rev-list "$LATEST"..HEAD 2>/dev/null) ]]; then
-            echo "    WARNING: HEAD is ahead of $LATEST - this .dmg contains code" >&2
-            echo "             that is not in that tag. Did you mean ./do-release beta?" >&2
-        fi
-        ;;
-
-    *)
-        # An explicit version. Require it to start like one, so a mistyped keyword
-        # ("bета", "pacth") is caught here instead of producing GenBridge-pacth.dmg.
-        if [[ ! $ARG_BUMP =~ '^[Vv]?[0-9]+\.' ]]; then
-            echo "error: '$ARG_BUMP' is not a bump keyword or a version number." >&2
-            echo "       keywords: major minor patch beta final" >&2
-            echo "       or give a version: ./do-release 0.9.0-rc1" >&2
-            exit 1
-        fi
-
-        VERSION="$ARG_BUMP"
-        echo "==> version $VERSION (specified)"
-        ;;
-esac
-
-if [[ -n $(git status --porcelain 2>/dev/null) ]]; then
-    echo "    WARNING: working tree has uncommitted changes" >&2
-fi
-
-# Strip a leading V/v for filenames and the volume title: tags read "V0.1.0",
-# but "GenBridge-0.1.0.dmg" is the conventional artifact name.
-VERSION_CLEAN="${VERSION#[Vv]}"
-
-# --- build ---------------------------------------------------------------
-
-echo "==> clean build, universal"
-
-# The derived path is a fresh temporary directory per run (see the note at the
-# top), so a release can never pick up something left behind by an earlier build.
-
-# BUILT IN ITS OWN TEMPORARY TREE, and NOT installed. do-plugin normally drops
-# the bundles straight into /Library/Audio/Plug-Ins, which is right for a
-# developer build and wrong here: cutting a release would silently replace the
-# copies you have been testing with, at a version you have not checked yet.
-# --no-install keeps the two apart, and naming an output directory does too.
-if ! SYNTHLIB_RELEASE_BUILD=1 GENBRIDGE_VERSION="$VERSION_CLEAN" \
-     GENBRIDGE_PLUGIN_OUT_DIR="$DERIVED" \
-     ./do-plugin --no-install >/dev/null; then
-    echo "error: the plug-in build failed - run ./do-plugin on its own for the reason" >&2
-    echo "       (needs the VST3 SDK; set VST3_SDK if it is not in ~/Documents/vst3sdk)" >&2
-    exit 1
-fi
-
-# The monitor app, the same way: its own build, never installed by a release.
-if ! SYNTHLIB_RELEASE_BUILD=1 GENBRIDGE_VERSION="$VERSION_CLEAN" \
-     GENBRIDGE_PLUGIN_OUT_DIR="$DERIVED" \
-     ./do-monitor --no-install >/dev/null; then
-    echo "error: the monitor app build failed - run ./do-monitor on its own for the reason" >&2
-    exit 1
-fi
-
-VST3_BUNDLE="$DERIVED/$VST3_NAME"
-AU_BUNDLE="$DERIVED/$AU_NAME"
-MONITOR_BUNDLE="$DERIVED/$MONITOR_NAME"
-MONITOR_BINARY="$MONITOR_BUNDLE/Contents/MacOS/GenBridgeMonitor"
-
-for bundle in "$VST3_BUNDLE" "$AU_BUNDLE" "$MONITOR_BUNDLE"; do
-    if [[ ! -d $bundle ]]; then
-        echo "error: do-plugin reported success but $bundle is not there" >&2
-        exit 1
-    fi
-done
-
-# --- verify --------------------------------------------------------------
-
-VST3_BINARY="$VST3_BUNDLE/Contents/MacOS/GenBridge"
-AU_BINARY="$AU_BUNDLE/Contents/MacOS/GenBridge"
-ARCHS=$(lipo -archs "$VST3_BINARY" 2>/dev/null || echo "")
-
-echo "==> built $ARCHS"
-
-# A single-architecture plug-in would load for half the users and be invisible to
-# the other half - checked for both formats, which are two separate binaries.
-for binary in "$VST3_BINARY" "$AU_BINARY" "$MONITOR_BINARY"; do
-    archs=$(lipo -archs "$binary" 2>/dev/null || echo "")
-
-    if [[ $archs != *arm64* || $archs != *x86_64* ]]; then
-        echo "error: expected a universal binary, got '$archs' for ${binary:h:h:h:t}" >&2
-        exit 1
-    fi
-done
-
-# BOTH PLACES THE VERSION LIVES, IN BOTH BUNDLES. The Info.plist is what Finder
-# shows; the string compiled into the class info is what the HOST shows, and it
-# is the one a user quotes in a bug report. They come from the same variable, so
-# a mismatch here means the define did not reach the compiler - silently, and
-# only visible inside a DAW days later.
-for bundle in "$VST3_BUNDLE" "$AU_BUNDLE"; do
-    PLIST_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" \
-                        "$bundle/Contents/Info.plist" 2>/dev/null || echo "")
-
-    if [[ $PLIST_VERSION != $VERSION_CLEAN ]]; then
-        echo "error: ${bundle:t}'s Info.plist says '$PLIST_VERSION', expected '$VERSION_CLEAN'" >&2
-        exit 1
-    fi
-
-    if ! strings -a "$bundle/Contents/MacOS/GenBridge" | grep -qx -- "$VERSION_CLEAN"; then
-        echo "error: '$VERSION_CLEAN' is not in ${bundle:t} - the version define did" >&2
-        echo "       not reach the compiler, so the host would report the wrong one." >&2
-        exit 1
-    fi
-done
-
-echo "==> bundle version $PLIST_VERSION, in both plists and both binaries"
-
-# THE AUDIO UNIT'S TWO COMPONENTS, checked in the plist rather than the binary:
-# macOS finds an Audio Unit by reading its Info.plist and never looks further, so
-# a component missing from the array is an instrument no host will ever list.
-for want in "0:aufx:GBfx" "1:aumu:GBin"; do
-    index=${want%%:*}
-    rest=${want#*:}
-    type=$(/usr/libexec/PlistBuddy -c "Print :AudioComponents:${index}:type" \
-               "$AU_BUNDLE/Contents/Info.plist" 2>/dev/null || echo "")
-    subtype=$(/usr/libexec/PlistBuddy -c "Print :AudioComponents:${index}:subtype" \
-                  "$AU_BUNDLE/Contents/Info.plist" 2>/dev/null || echo "")
-
-    if [[ "${type}:${subtype}" != "$rest" ]]; then
-        echo "error: the Audio Unit's component ${index} is '${type}:${subtype}', expected '$rest'" >&2
-        exit 1
-    fi
-done
-
-echo "==> the Audio Unit registers aufx GBfx CPur and aumu GBin CPur"
-
-# BOTH VARIANTS, CHECKED RATHER THAN ASSUMED. One bundle registers four classes - the effect and the
-# instrument, each with its controller - so there is nothing extra to build here, but there is
-# something to lose: an edit to the factory table that dropped the instrument would still produce a
-# .dmg that looks entirely normal, and the first anyone would know is a user saying the instrument is
-# not in their list. The subcategory is what is checked rather than just the name, because it is the
-# string that decides whether a host files it as an instrument at all.
+# Both variants, or a host lists one of the two
 for want in "GenBridge Instrument" "Instrument|Synth|OnlyRT" "Fx|NoOfflineProcess|OnlyRT|Tools"; do
-    if ! strings -a "$VST3_BINARY" | grep -qxF -- "$want"; then
-        echo "error: '$want' is not in the binary - the bundle is missing a factory class." >&2
-        echo "       a GenBridge release must expose both the effect and the instrument." >&2
-        exit 1
-    fi
+    release_has_version "$RELEASE_DIR/GenBridge.vst3/Contents/MacOS/GenBridge" "$want"
 done
 
-echo "==> registers both variants: GenBridge (effect) and GenBridge Instrument"
+print "==> GenBridge Monitor"
+release_build env SYNTHLIB_RELEASE_BUILD=1 GENBRIDGE_VERSION="$VERSION_CLEAN" GENBRIDGE_PLUGIN_OUT_DIR="$STAGE/monitor" ./do-monitor --no-install
+release_check_bundle "$STAGE/monitor/GenBridge Monitor.app"
+cp -R "$STAGE/monitor/GenBridge Monitor.app" "$RELEASE_DIR/"
 
-# --- sign ----------------------------------------------------------------
+release_plugin_licences
+release_licence LICENSE "GenBridge (GPLv3).txt"
 
-# Ad-hoc signature. Not a substitute for notarization, but it keeps the bundle
-# internally consistent so a host will load it once quarantine is cleared.
-# do-plugin signs already; re-signing after the version check costs nothing and
-# means the thing that ships is the thing that was verified.
-echo "==> ad-hoc signing"
-
-for bundle in "$VST3_BUNDLE" "$AU_BUNDLE" "$MONITOR_BUNDLE"; do
-    xattr -cr "$bundle"
-    codesign --force --sign - "$bundle"
-    codesign --verify --strict "$bundle"
-done
-
-# --- stage ---------------------------------------------------------------
-
-echo "==> staging disk image contents"
-
-# NO NEW TRAP HERE. The one set beside DERIVED covers both, and a second trap on
-# EXIT would silently replace the first - leaving the build tree behind again,
-# which is the whole thing this is guarding against.
-STAGE=$(mktemp -d)
-
-cp -R "$VST3_BUNDLE" "$STAGE/"
-cp -R "$AU_BUNDLE" "$STAGE/"
-cp -R "$MONITOR_BUNDLE" "$STAGE/"
-
-# --- licences ------------------------------------------------------------
-#
-# TWO OF THESE ARE MANDATORY, not courtesies, and both bind the BINARY:
-#
-#   FreeType (FTL section 2) - a binary distribution must carry a disclaimer, in the distribution
-#   documentation, saying the software is based in part on the work of the FreeType Team. FreeType
-#   is statically linked into the plug-in, so it ships whether or not anyone remembers it.
-#
-#   VST3 SDK (MIT) - the copyright and permission notice must be included in all copies.
-#
-# Copied rather than transcribed, so they cannot drift from the versions actually compiled in. The
-# release ABORTS if one is missing: shipping a binary without a notice its licence requires is worse
-# than a build that stops and says why, and a missing file here is silent in every other respect.
-LICENCE_DIR="$STAGE/Licences"
-mkdir -p "$LICENCE_DIR"
-
-FTL="../SynthLib/ThirdParty/freetype/docs/FTL.TXT"
-SDK_LICENCE="${VST3_SDK:-$HOME/Documents/vst3sdk}/LICENSE.txt"
-
-# A function rather than a list of "source:destination" strings: these paths carry dots, spaces and
-# brackets, and splitting them on a separator turned "FTL.TXT:FreeType (FTL).txt" into one mangled
-# filename that then failed the exists check for the wrong reason.
-stage_licence() {
-    if [[ ! -f $1 ]]; then
-        echo "error: licence file missing: $1" >&2
-        echo "       the .dmg must carry it - see THIRD_PARTY.md for which are mandatory." >&2
-        exit 1
-    fi
-    cp "$1" "$LICENCE_DIR/$2"
-}
-
-stage_licence "LICENSE"      "GenBridge (GPLv3).txt"
-stage_licence "$FTL"         "FreeType (FTL).txt"
-stage_licence "$SDK_LICENCE" "VST3 SDK (Steinberg, MIT).txt"
-
-echo "==> staged licences: GPLv3, FreeType FTL, Steinberg MIT"
-
-# NO SYMLINK TO THE VST3 FOLDER, deliberately: it lives under the user's own home
-# directory, so a symlink baked into a .dmg would point at the machine that built
-# it. The Read Me First covers it with a Terminal line and a Finder route instead.
-
-cat > "$STAGE/Read Me First.txt" <<EOF
-$VOL_NAME $VERSION_CLEAN
+release_read_me <<EOF
+$PRODUCT $VERSION_CLEAN
 ========================
 
 WHAT IS IN HERE
 
-  $VST3_NAME       the VST3 plug-in    - Ableton Live, Bitwig, Cubase, Reaper...
-  $AU_NAME  the Audio Unit       - Logic, GarageBand, MainStage...
+  GenBridge.vst3       the VST3 plug-in    - Ableton Live, Bitwig, Cubase, Reaper...
+  GenBridge.component  the Audio Unit       - Logic, GarageBand, MainStage...
 
-  $MONITOR_NAME    a small app - see GENBRIDGE MONITOR near the end
+  GenBridge Monitor.app    a small app - see GENBRIDGE MONITOR near the end
 
   The same plug-in in two formats; install whichever your host uses, or both.
   Each appears in your host as TWO devices:
@@ -396,17 +60,17 @@ External Instrument - with the hardware latency measured rather than typed in.
 
 STEP 1 - INSTALL
 
-Copy "$VST3_NAME" into your VST3 folder. In Terminal
+Copy "GenBridge.vst3" into your VST3 folder. In Terminal
 (Applications > Utilities > Terminal), copy and paste this line, including the
 quotes, and press Return:
 
-    cp -R "/Volumes/${${VOL_NAME}[1,15]} $VERSION_CLEAN/$VST3_NAME" /Library/Audio/Plug-Ins/VST3/
+    cp -R "/Volumes/$VOLUME/GenBridge.vst3" /Library/Audio/Plug-Ins/VST3/
 
 Or in Finder: choose Go > Go to Folder, enter
 
     /Library/Audio/Plug-Ins/VST3
 
-and drag "$VST3_NAME" from this window into it.
+and drag "GenBridge.vst3" from this window into it.
 
 That is the system-wide plug-in folder, which is where installers put things and
 where hosts look first. On an administrator account it is writable without any
@@ -414,7 +78,7 @@ special step. If Terminal says "Permission denied", or the folder does not exist
 at all, put sudo in front and it will ask for your password:
 
     sudo mkdir -p /Library/Audio/Plug-Ins/VST3
-    sudo cp -R "/Volumes/${${VOL_NAME}[1,15]} $VERSION_CLEAN/$VST3_NAME" /Library/Audio/Plug-Ins/VST3/
+    sudo cp -R "/Volumes/$VOLUME/GenBridge.vst3" /Library/Audio/Plug-Ins/VST3/
 
 There is a second, per-user folder at ~/Library/Audio/Plug-Ins/VST3 which also
 works. Use one or the other - a copy in both means your host may list GenBridge
@@ -422,7 +86,7 @@ twice and load whichever it finds first.
 
 THE AUDIO UNIT goes in the Components folder instead, the same way:
 
-    cp -R "/Volumes/${${VOL_NAME}[1,15]} $VERSION_CLEAN/$AU_NAME" /Library/Audio/Plug-Ins/Components/
+    cp -R "/Volumes/$VOLUME/GenBridge.component" /Library/Audio/Plug-Ins/Components/
 
 or Go > Go to Folder, /Library/Audio/Plug-Ins/Components, and drag it in.
 
@@ -433,8 +97,8 @@ refuse to load it, usually with no useful explanation. Paste these lines into
 Terminal and press Return after each - the second only if you installed the
 Audio Unit:
 
-    xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/"$VST3_NAME"
-    xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/Components/"$AU_NAME"
+    xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/"GenBridge.vst3"
+    xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/Components/"GenBridge.component"
 
 (prefix them with sudo too, if the copy above needed it)
 
@@ -553,9 +217,9 @@ the GenBridge plug-in.
 
 INSTALLING IT
 
-Drag "$MONITOR_NAME" to Applications, then unlock it once in Terminal:
+Drag "GenBridge Monitor.app" to Applications, then unlock it once in Terminal:
 
-    xattr -dr com.apple.quarantine "/Applications/$MONITOR_NAME"
+    xattr -dr com.apple.quarantine "/Applications/GenBridge Monitor.app"
 
 The first time it runs, macOS asks whether it may use audio input. Say yes, or
 the input stays silent. (If you said no: System Settings > Privacy & Security >
@@ -634,66 +298,12 @@ tagged $VERSION.
 
 Portions of this software are based in part on the work of the FreeType Team
 (https://freetype.org). GenBridge uses FreeType under the FreeType Project
-License; see "Licences/FreeType (FTL).txt".
+License; see "Licences/FreeType FTL.txt".
 
 Portions are copyright (c) 2025 Steinberg Media Technologies GmbH, used under
-the MIT licence; see "Licences/VST3 SDK (Steinberg, MIT).txt". VST is a
+the MIT licence; see "Licences/VST3 SDK LICENSE.txt". VST is a
 trademark of Steinberg Media Technologies GmbH, registered in Europe and other
 countries.
 EOF
-
-# --- package -------------------------------------------------------------
-
-mkdir -p $DIST
-DMG="$DIST/$VOL_NAME-$VERSION_CLEAN.dmg"
-rm -f "$DMG"
-
-echo "==> creating $DMG"
-
-# No pin in this project's history any more, so the release says which SynthLib it was built from.
-SYNTHLIB_COMMIT="$(git -C ../SynthLib describe --always --dirty --abbrev=12)"
-print "\nBuilt with SynthLib $SYNTHLIB_COMMIT" >> "$STAGE/Read Me First.txt"
-print "==> SynthLib $SYNTHLIB_COMMIT"
-
-# macOS 27 deprecates `hdiutil create` in favour of `diskutil image create from`. That makes an APFS
-# volume where hdiutil made HFS+ - readable on macOS 10.13 and later, below every minimum here - and the
-# older systems that lack it keep the hdiutil line, whose volume names are capped at 27 characters.
-if diskutil image create from -h >/dev/null 2>&1; then
-    diskutil image create from \
-        --format UDZO \
-        --volumeName "${${VOL_NAME}[1,15]} $VERSION_CLEAN" \
-        "$STAGE" \
-        "$DMG" >/dev/null
-else
-    hdiutil create \
-        -volname "${${VOL_NAME}[1,15]} $VERSION_CLEAN" \
-        -srcfolder "$STAGE" \
-        -fs HFS+ \
-        -format UDZO \
-        -ov \
-        "$DMG" >/dev/null
-fi
-
-echo
-echo "done: $DMG ($(du -h "$DMG" | cut -f1))"
-echo "architectures: $ARCHS"
-echo "contents: $VST3_NAME + $AU_NAME - each registers GenBridge (effect) + GenBridge Instrument - and $MONITOR_NAME"
-echo "licences: GPLv3 + FreeType FTL + Steinberg MIT, in Licences/"
-echo "signature: ad-hoc, NOT notarized - users must clear quarantine"
-echo "your installed copies in /Library/Audio/Plug-Ins were NOT touched"
-
-# The Linux half of the same release, at the same version (do-release-linux; GENBRIDGE_RELEASE_SKIP_LINUX=1 leaves it out)
-if [[ -z ${GENBRIDGE_RELEASE_SKIP_LINUX:-} ]]; then
-    echo
-    "${0:a:h}/do-release-linux" "V$VERSION_CLEAN" "$DIST"
-else
-    echo "linux: NOT built (GENBRIDGE_RELEASE_SKIP_LINUX was set)"
-fi
-
-if [[ -n $NEW_TAG ]]; then
-    echo
-    echo "$NEW_TAG does not exist yet. Once you are happy with the .dmg:"
-    echo
-    echo "    git tag -a $NEW_TAG -m \"$NEW_TAG\""
-    echo "    git push origin $NEW_TAG"
-fi
+release_pack
+release_others GENBRIDGE linux

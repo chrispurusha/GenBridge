@@ -139,7 +139,7 @@ alternative - handing the bytes to another thread - adds exactly the jitter that
 hardware synth feel loose, and every plug-in that drives external gear makes the same trade.
 
 Continuous controllers, pitch bend and aftertouch do NOT arrive here: VST3 delivers those as
-parameter changes via IMidiMapping, which is a separate piece of work and is why G2-Edit's
+parameter changes via IMidiMapping, which is a separate piece of work and is why G2Alike's
 controller implements it. Notes first.
 0 keeps whatever the host sent; anything else forces the channel.
 

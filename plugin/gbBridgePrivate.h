@@ -126,7 +126,7 @@
 #define GB_DEFAULT_FRAMES     (128)
 #define GB_DEFAULT_RATE       (48000.0)
 #define GB_MAX_REMEMBERED     (32)
-#define GB_FRAMES_SHOWN_DEFAULT (32)     // notes §72 - the Buffer parameter's default, gGbFrames[1]
+#define GB_FRAMES_SHOWN_DEFAULT (32)     // gbBridge.c notes §72 - the Buffer parameter's default, gGbFrames[1]
 #define GB_FRAMES_POLL_MS     (1000.0)   // how often the device's size is looked at while waiting
 #define GB_FRAMES_WAIT_MS     (15000.0)  // how long a device is given: the Analog Keys takes almost 10 s
 
@@ -138,7 +138,7 @@ typedef struct {
     char     midiDest[GB_MIDI_NAME_LEN];
     uint32_t hardwareSamples;    // the round trip MINUS whatever the plug-in was contributing
     double   offsetMs;           // seeded from the measurement, then adjusted by hand
-    uint32_t frames;             // notes §70 - the device buffer it was taken at; 0, an older project's, fits any
+    uint32_t frames;             // gbBridge.c notes §70 - the device buffer it was taken at; 0, an older project's, fits any
     bool     compensated;        // gbMeasure notes §21 - measured, and the device compensates: 0 is the answer
 } tMeasured;
 
@@ -325,7 +325,7 @@ struct tGbBridge {
     uint32_t               observedMaxFrames;
     uint64_t               observedFrames;
     uint32_t               openDeviceFrames;
-    uint32_t               offsetFrames;      // notes §70 - the device buffer the correction in force belongs to
+    uint32_t               offsetFrames;      // gbBridge.c notes §70 - the device buffer the correction in force belongs to
     uint32_t               measuredAtFrames;  // the buffer the measurement in use was taken at
     bool                   measureEstimated;  // carried over from another buffer size - re-measure
 
@@ -335,7 +335,7 @@ struct tGbBridge {
     _Atomic bool           needResync;
     _Atomic float          trimGain;
     _Atomic bool           deviceDirty;
-    _Atomic double         framesRetryAtMs;   // notes §71 - next look at a buffer the device has not yet taken; 0 = none
+    _Atomic double         framesRetryAtMs;   // gbBridge.c notes §71 - next look at a buffer the device has not yet taken; 0 = none
     double                 framesWaitSinceMs; // when the current wait began
     uint32_t               framesWaitFor;     // the size being waited for
     AudioObjectID          framesWaitDevice;  // on this device
@@ -344,19 +344,19 @@ struct tGbBridge {
     // device change - see GB_DEVICE_SETTLE_MS.
     _Atomic double         lastDeviceRequestMs;
 
-    // The device this bridge holds in the host-wide record of shared devices (notes §75); 0 = none.
+    // The device this bridge holds in the host-wide record of shared devices (gbBridge.c notes §75); 0 = none.
     // What to hand back on close lives in that record, not here: it is the device's, not ours.
     AudioObjectID          sharedDevice;
     _Atomic int            resyncs; // how often the ring had to be snapped back; 0 is healthy
     _Atomic bool           workerQuit;
     _Atomic int            wantedDevice;
     _Atomic bool           savedDevicePending; // a project named a device; honour it, not a slot
-    _Atomic bool           deviceListChanged;  // notes §74 - set by the hot-plug watcher
+    _Atomic bool           deviceListChanged;  // gbBridge.c notes §74 - set by the hot-plug watcher
     _Atomic bool           deviceParamSeen; // the host's restored value has been and gone
     char                   savedDeviceName[DEVICE_NAME_LEN];  // for the panel: an absent device has no name
     _Atomic double         wantedRate;
     _Atomic int            wantedFrames;
-    _Atomic int            shownFrames;       // notes §72 - the Buffer the panel shows; 0 until the host sends one
+    _Atomic int            shownFrames;       // gbBridge.c notes §72 - the Buffer the panel shows; 0 until the host sends one
     _Atomic bool           deviceChosenByHand; // the next open follows a device picked in the panel
     _Atomic int            wantedChannels;
     _Atomic int            wantedFirstChannel;
@@ -379,8 +379,8 @@ struct tGbBridge {
     AudioObjectID          keepSettingsFor;
 
     pthread_mutex_t        configLock; // held by the worker while swapping devices; trylocked in process()
-    pthread_mutex_t        reconfigLock; // notes §73 - one reconfigure or close at a time; always taken BEFORE configLock
-    double                 openUnlockedMs; // notes §73 - how long the last open ran with configLock released
+    pthread_mutex_t        reconfigLock; // gbBridge.c notes §73 - one reconfigure or close at a time; always taken BEFORE configLock
+    double                 openUnlockedMs; // gbBridge.c notes §73 - how long the last open ran with configLock released
     pthread_mutex_t        wakeMutex;
     pthread_cond_t         wakeCond;
     pthread_t              worker;

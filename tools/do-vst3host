@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds tools/vst3host — a minimal VST3 host for looking at our own editor view.
-# Copied from G2-Edit/tools; see the header of vst3host.mm.
+# Copied from G2Alike/tools; see the header of vst3host.mm.
 # See vst3host.mm for what it proves and, more importantly, what it does not.
 set -e
 

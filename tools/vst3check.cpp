@@ -2745,7 +2745,7 @@ int main(int argc, char ** argv) {
                 check("host told that latency changed",
                       (handler.restarts > 0) && ((handler.restartFlags & kLatencyChanged) != 0));
 
-                // notes §70
+                // notes §45
                 printf("\n  block-size retune (declaring %d, calling with 128)\n", maxBlock);
 
                 uint32 latencyBefore = processor->getLatencySamples();
@@ -2776,7 +2776,7 @@ int main(int argc, char ** argv) {
 
                     processor->process(run);
 
-                    // notes §71
+                    // notes §46
                     pace_to_deadline(AudioConvertNanosToHostTime(
                                          (uint64_t)((128.0 / 48000.0) * 1.0e9)));
                 }

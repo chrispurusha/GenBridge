@@ -6,7 +6,7 @@ The longer comments from `vst3host.mm`, moved here 2026-09-12 so the code reads 
 
 ── A minimal VST3 host, for looking at our own editor ──────────────────────────────────────────
 
-Taken from G2-Edit's tools/vst3host.mm, which is where it was written and where its history is.
+Taken from G2Alike's tools/vst3host.mm, which is where it was written and where its history is.
 It is plug-in agnostic - it takes a bundle path - so this is a copy rather than a fork, and the
 right eventual home for it is SynthLib, alongside everything else the projects share.
 
@@ -16,7 +16,7 @@ cannot be tested any other way. Optionally screenshots the window and exits, so 
 change in the plug-in can be diffed the same way one in the application is.
 
 THIS EXISTED TWICE BEFORE AND WAS LOST TWICE, because both times it was written into a scratchpad
-rather than the repository (see G2-Edit's todo.md, "the hand-written test host in the
+rather than the repository (see G2Alike's todo.md, "the hand-written test host in the
 scratchpad"). It is in the repository for that reason as much as any other - and a third copy was
 very nearly written into a scratchpad here before this one was found.
 
