@@ -234,8 +234,8 @@ require - see `THIRD_PARTY.md`. It then runs `./do-release-linux` at the same ve
 Built the way G2Alike's is: a script rather than an Xcode target, against `pluginterfaces/` only,
 with no CMake, no vstgui and no `public.sdk` helper classes beyond the handful of translation units
 that do nothing but instantiate interface IDs and FUnknown's own helpers. The Audio Unit needs
-nothing but the system frameworks. The bridge core is compiled in unchanged - the resampler and the drift loop from
-`poc/`, and the device and the ring from `SynthLib/audio/`, which the command line tool builds from
+nothing but the system frameworks. The bridge core is compiled in unchanged - the resampler, the drift loop, the
+device and the ring from `SynthLib/audio/`, which the command line tool builds from
 too. Only the CLI itself and the self-test stay behind.
 
 **The plug-in is C, and none of it is either format.** The formats are SynthLib's shared wrappers in

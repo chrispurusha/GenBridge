@@ -372,6 +372,7 @@
 				OTHER_LDFLAGS = (
 					"$(PROJECT_DIR)/../SynthLib/build/libSynthLib.a",
 					"$(PROJECT_DIR)/../SynthLib/build/libfreetype.a",
+					"-lc++",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.chrispurusha.genbridge.monitor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -416,6 +417,7 @@
 				OTHER_LDFLAGS = (
 					"$(PROJECT_DIR)/../SynthLib/build/libSynthLib.a",
 					"$(PROJECT_DIR)/../SynthLib/build/libfreetype.a",
+					"-lc++",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.chrispurusha.genbridge.monitor;
 				PRODUCT_NAME = "$(TARGET_NAME)";

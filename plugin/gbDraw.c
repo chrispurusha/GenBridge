@@ -28,7 +28,7 @@
 #include "gbDraw.h"
 #include "gbMidi.h"
 #include "gbParams.h"
-#include "trim.h"         // trim_text()
+#include "../poc/trim.h"         // trim_text()
 #include "gbStatus.h"
 
 #include "device.h"

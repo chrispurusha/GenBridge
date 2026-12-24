@@ -13,12 +13,11 @@ BIN="$OUT/genbridge"
 
 SOURCES=(
     "$HERE/poc/genbridge.c"
-    "$HERE/poc/resampler.c"
-    "$HERE/poc/drift.c"
     "$HERE/poc/selftest.c"
 )
 
 SL="${SYNTHLIB_DIR:-$HERE/../SynthLib}"
+SOURCES+=("$SL/audio/resampler.c")    # built here, so the self-test can sweep its settings
 
 # Matching SynthLib's, or the link warns "object file was built for newer macOS version".
 DEPLOYMENT_TARGET=12.0

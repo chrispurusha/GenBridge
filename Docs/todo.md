@@ -41,5 +41,5 @@ Bugs
 - Ideally should be able to freeze / bounce when we're using GenBridge as an instrument. Although, Elektron OverBridge doesn't do that, so not high priority.
 - Only seen once. When dragging GenBridge onto Ableton session screen, audio track was created which didn't send to main.
 - Locking-up if I select a QU24 input with a frame size less than 64 - shared-device guard, restore-on-close and the reconfigure debounce all landed 2026-09-02, so RETEST before chasing further
-- Resampler: `poc/resampler.c` to move into SynthLib and merge with `audio/synthlibResample.c` (SynthLib TODO)
+- Resampler: SynthLib's `audio/resampler.c` to merge with its `audio/synthlibResample.c` (SynthLib TODO)
 - Undo and redo (owner 2026-12-14: every app and plug-in needs them): settings changed in the app and the plug-in, through SynthLib's shared stack when built (SynthLib `TODO.md`); G2Alike's `undo.c` is the model

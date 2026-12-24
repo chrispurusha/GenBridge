@@ -7,7 +7,7 @@
 #   ./do-monitor --no-install    build only (what do-release uses)
 #
 # A script rather than an Xcode project, for the same reason do-plugin is one. The engine is the proof of
-# concept's (poc/drift.c, poc/resampler.c) over SynthLib's ring and device layer; the window is SynthLib's
+# concept's drift loop and resampler over SynthLib's ring and device layer, all in SynthLib/audio; the window is SynthLib's
 # panel view, the one GenBridge's plug-in editor uses.
 
 set -e
@@ -44,8 +44,6 @@ SOURCES=(
     "$HERE/monitor/gmDraw.c"
     "$HERE/monitor/gmSettings.c"
     "$HERE/monitor/gmInsert.c"
-    "$HERE/poc/resampler.c"
-    "$HERE/poc/drift.c"
 )
 
 OBJC_SOURCES=(

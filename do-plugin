@@ -11,8 +11,6 @@ AU_SUBTYPE="GBfx"
 MORE_AUDIO_UNITS=("aumu|GBin|Chris Purusha: GenBridge Instrument|GenBridge Instrument - plays hardware and captures it back")
 
 SOURCES=(
-    "$HERE/poc/resampler.c"
-    "$HERE/poc/drift.c"
     "$HERE/plugin/gbParams.c"
     "$HERE/plugin/gbBridge.c"
     "$HERE/plugin/gbMeasure.c"

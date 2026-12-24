@@ -1,0 +1,8 @@
+#!/bin/zsh
+
+# Formats this project's sources by SynthLib's uncrustify.cfg. SynthLib is formatted from its own folder.
+
+cd ${0:a:h}
+source "${SYNTHLIB_DIR:-../SynthLib}/tools/doUncrustify.zsh"
+
+format_sources plugin poc monitor

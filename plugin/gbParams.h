@@ -26,7 +26,7 @@
 
 #include "device.h"
 #include "gbMidi.h"
-#include "trim.h"      // the output trim's law, shared with the Monitor
+#include "../poc/trim.h"      // the output trim's law, shared with the Monitor
 
 #ifdef __cplusplus
 extern "C" {
