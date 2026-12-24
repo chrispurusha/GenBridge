@@ -2,6 +2,9 @@
 
 Bridge any Core Audio device into a DAW, without an aggregate device.
 
+**The easiest way to install it is with [ChrisPurushaInstaller](https://github.com/chrispurusha/ChrisPurushaInstaller)**, for macOS. That also keeps it up to date, and can remove it.
+Every download, the Linux version included, is on the [releases page](https://github.com/chrispurusha/GenBridge/releases).
+
 The problem this exists for: an aggregate device is macOS's answer to using two interfaces at once,
 and it is unreliable — devices fail to enumerate, and the clock reconciliation is not really there.
 The alternative is a plug-in that opens the device itself and hands its audio to the host, which is
