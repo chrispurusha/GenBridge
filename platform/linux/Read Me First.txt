@@ -43,8 +43,7 @@ HOW FAR IT HAS BEEN TRIED
 The ARM build has been run in a virtual machine. The Intel and AMD build is made
 from the same source but has not been run yet. It
 opens in REAPER, and its audio layer has recorded from a USB interface; bridging
-a device into a track has not been checked. Check for Updates does not work on
-Linux yet.
+a device into a track has not been checked.
 
 LICENCES
 
