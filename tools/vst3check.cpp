@@ -1827,10 +1827,13 @@ int main(int argc, char ** argv) {
 
         fresh->getState(&upgraded);
 
-        // Whatever the current version is, an old file must come back as it - not as itself.
+        // Whatever the current version is, an old file must come back as it - not as itself. Looked for
+        // anywhere: SynthLib's own header comes first in what is saved.
+        size_t at = upgraded.buf.find("GENBRIDGE");
+
         check("version 1 upgrades to the current format",
-              (upgraded.buf.compare(0, 9, "GENBRIDGE") == 0)
-              && (upgraded.buf[9] > '1'));
+              (at != std::string::npos) && (at + 9 < upgraded.buf.size())
+              && (upgraded.buf[at + 9] > '1'));
         check("version 1 trim survives the upgrade",
               upgraded.buf.find("0.5000") != std::string::npos);
         check("version 1 target ms survives the upgrade",
@@ -2282,9 +2285,12 @@ int main(int argc, char ** argv) {
 
         std::string slot2Name = to_ascii(slot2);
         std::string slot2Uid   = uid_for_device_name(slot2Name);
+        bool        haveDevice = !slot2Uid.empty();
 
-        if (slot2Uid.empty()) {
-            printf("    no UID for '%s' - skipping the restore check\n", slot2Name.c_str());
+        // The other settings come back whether or not the device is there, so an absent one still tests them
+        if (!haveDevice) {
+            printf("    no UID for '%s' - skipping the device's own check\n", slot2Name.c_str());
+            slot2Uid = "NO-SUCH-DEVICE-UID-12345";
         }
         MemStream   saved;
         // notes §36
@@ -2306,7 +2312,7 @@ int main(int argc, char ** argv) {
         // Skipped rather than failed when the machine could not supply a UID at all - a harness that
         // cannot set the test up has not found a defect, and saying so is the difference between a
         // red run that means something and one that gets ignored.
-        if (!slot2Uid.empty()) {
+        if (haveDevice) {
             check("device restored from the saved UID, not the default",
                   to_ascii(restored) == slot2Name);
         } else {

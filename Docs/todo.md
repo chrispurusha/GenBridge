@@ -26,6 +26,7 @@ Features
 - Monitor: one device in both roles still goes through the ring and resampler; a direct copy inside one callback would remove the bridge's ~5 ms for that case
 - Monitor: the latency figure is from reported device latencies, not measured - a loopback measure (play a click out, find it back in) would show what a driver under-reports
 - Option to filter out MIDI messages coming FROM the device, in case it is not purely in local-off mode - a synth whose own keyboard or sequencer still sends MIDI can echo notes back into the DAW (doubled notes, or a loop through GenBridge's MIDI out); filter by message type (notes, CCs, clock, transport) per device
+- Run tools/vst3check with at least three audio inputs connected: with fewer, "device restored from the saved UID, not the default" is SKIPPED (it uses the third input). The run opens an input device for a few seconds
 
 Bugs
 
