@@ -24,10 +24,7 @@ is an explicit override and is still clamped up to the floor.
 
 ## 3. `GB_AUTO_MARGIN`
 
-Headroom above the theoretical floor. The floor already covers the worst phase alignment between
-the two callbacks; this covers scheduling jitter - a device callback that runs late - which is
-not bounded by anything we control. 25% of a few hundred frames is a millisecond or two, which is
-cheap next to an audible dropout.
+In SynthLib since 2026-12-28, with the code: `captureBridge.md` §8.
 
 ## 4. `GB_DEVICE_SETTLE_MS`
 
@@ -134,22 +131,7 @@ an IMessage. See gbBridge.h.
 
 ## 14. file scope
 
----- THE PUBLISHED SNAPSHOT --------------------------------------------------------------
-
-hostRate, nominalRatio, setpointFrames and deviceLatency are plain fields, written by the
-worker under configLock while it swaps a device. Several readers need them and CANNOT take
-that lock: process() must never block, and the panel publisher is called from paths that
-already hold it. Reading the raw fields from there is a data race, and not a harmless one -
-nominalRatio is a divisor, so observing the 0 it briefly holds mid-swap yields inf or NaN.
-
-Making `running` atomic fixed the FLAG and not the state it gates, which is the more dangerous
-shape: the obvious warning sign disappears while the composite read stays broken. So the
-derived values get published as atomics, once, by the thread that changed them - and every
-lock-free reader uses these and never the fields behind them.
-THE HOST RATE, READABLE WITHOUT THE LOCK. snapHostRate is the config snapshot's copy and is 0
-until a capture device opens, but events are forwarded whether one is open or not - the DAW
-still plays the hardware. Written in setupProcessing() and read by forward_events(), which
-runs before the trylock.
+In SynthLib since 2026-12-28, with the code: `captureBridge.md` §2.
 
 ## 15. file scope
 
@@ -170,11 +152,7 @@ cost a compensation pass every block.
 
 ## 16. file scope
 
-Frames handed over so far inside the current callback, and how many of them came BEFORE the
-current call. The second is the one the latency arithmetic wants, and it has to be counted
-rather than inferred from the model: the model legitimately runs ahead of the clock across
-callbacks as well as within them, so model-minus-clock grows without bound and is not this.
-AUDIO THREAD ONLY.
+In SynthLib since 2026-12-28, with the code: `captureBridge.md` §3.
 
 ## 17. file scope
 
@@ -204,3 +182,8 @@ which is what the lock around them exists to prevent. A fixed array cannot dangl
 
 Every one of these was a member function. They are declared here rather than left to the order
 they happen to appear in, which is what a class gave for free and a C file does not.
+
+## 21. `audio`
+
+The device, its ring, resampler and drift loop, and the block timing are SynthLib's `audio/captureBridge.c` since 2026-12-28, for another plug-in to use too.
+What only GenBridge has stayed here: MIDI, Measure, the saved settings and the panel. `gb_audio_moved()` is how another GenBridge on the same device tells this one.

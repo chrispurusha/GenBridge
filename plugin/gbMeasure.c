@@ -41,7 +41,7 @@ static int gb_trip_result(tGbBridge * self);
 
 // notes §2
 void gb_start_measurement(tGbBridge * self) {
-    // AUDIO, NOT A DEVICE. This tested self->running until 2026-09-09, which meant the same thing
+    // AUDIO, NOT A DEVICE. This tested self->audio.running until 2026-09-09, which meant the same thing
     // until the host-input mode existed and then silently meant "a device is open" - so pressing
     // Measure in that mode returned here and did nothing at all, with no log line to say why.
     if (!self->instrument || !gb_capturing(self)) {
@@ -52,8 +52,8 @@ void gb_start_measurement(tGbBridge * self) {
     atomic_store(&self->measurePanic, true);
     gb_wake_worker(self);
 
-    self->measureUnderrunsAtStart = atomic_load(&self->ring.underflows);
-    self->measureResyncsAtStart    = atomic_load(&self->resyncs);
+    self->measureUnderrunsAtStart = atomic_load(&self->audio.ring.underflows);
+    self->measureResyncsAtStart    = atomic_load(&self->audio.resyncs);
 
     self->measureState       = eMeasureSettle;
     self->measureFrames      = 0;
@@ -109,9 +109,9 @@ void gb_run_measurement(tGbBridge * self, float ** out, int32_t frames, uint64_t
     if (self->measureState == eMeasureSettle) {
         // notes §5
         bool quiet   = (peak < GB_MEASURE_MARGIN);
-        bool settled = ((double)self->measureFrames >= (GB_MEASURE_SETTLE_S * self->hostRate)) && quiet;
+        bool settled = ((double)self->measureFrames >= (GB_MEASURE_SETTLE_S * self->audio.hostRate)) && quiet;
 
-        if (settled || ((double)self->measureFrames >= (GB_MEASURE_SETTLE_MAX_S * self->hostRate))) {
+        if (settled || ((double)self->measureFrames >= (GB_MEASURE_SETTLE_MAX_S * self->audio.hostRate))) {
             self->measureState     = eMeasureFloor;
             self->measureFrames    = 0;
             self->measureFloorLate = false;
@@ -123,7 +123,7 @@ void gb_run_measurement(tGbBridge * self, float ** out, int32_t frames, uint64_t
 
     if (self->measureState == eMeasureFloor) {
         // notes §6
-        if ((double)self->measureFrames >= (GB_MEASURE_FLOOR_S * self->hostRate * 0.667)) {
+        if ((double)self->measureFrames >= (GB_MEASURE_FLOOR_S * self->audio.hostRate * 0.667)) {
             if (!self->measureFloorLate) {
                 self->measureFloorLate = true;
                 self->measureFloor     = 0.0f;
@@ -134,15 +134,15 @@ void gb_run_measurement(tGbBridge * self, float ** out, int32_t frames, uint64_t
             self->measureFloor = peak;
         }
 
-        if ((double)self->measureFrames >= (GB_MEASURE_FLOOR_S * self->hostRate)) {
+        if ((double)self->measureFrames >= (GB_MEASURE_FLOOR_S * self->audio.hostRate)) {
             uint8_t note[3] = { (uint8_t)(0x90 | gb_measure_channel(self)), (uint8_t)atomic_load(&self->testNote), 100 };   // notes §20
 
             // This trip's own clean-capture baseline. See where it is checked.
-            self->measureTripUnderruns = atomic_load(&self->ring.underflows);
-            self->measureTripResyncs   = atomic_load(&self->resyncs);
+            self->measureTripUnderruns = atomic_load(&self->audio.ring.underflows);
+            self->measureTripResyncs   = atomic_load(&self->audio.resyncs);
 
             // notes §7
-            self->measureNoteTime = self->nextBlockHostTime;
+            self->measureNoteTime = self->audio.nextBlockHostTime;
 
             gb_midi_send_at(atomic_load(&self->midiDestination), note, 3, self->measureNoteTime);
 
@@ -183,13 +183,13 @@ void gb_run_measurement(tGbBridge * self, float ** out, int32_t frames, uint64_t
                 }
             }
 
-            double elapsed = gb_frames_between(self, self->measureNoteTime, self->blockActualHostTime)
+            double elapsed = capture_bridge_frames_between(&self->audio, self->measureNoteTime, self->audio.blockActualHostTime)
                              + (double)cross;
 
             // notes §10
             self->measureOnsetFrames = (elapsed > 0.0) ? (uint32_t)elapsed : 0;
             self->measureOnsetFill   = fill;
-            self->measureOnsetOurs   = gb_latency_frames_measured(self, fill, self->blockActualHostTime);
+            self->measureOnsetOurs   = capture_bridge_latency_measured(&self->audio, fill, self->audio.blockActualHostTime);
         }
     } else {
         self->measureConfirm = 0;
@@ -204,21 +204,21 @@ void gb_run_measurement(tGbBridge * self, float ** out, int32_t frames, uint64_t
         // force during the measurement.
         uint32_t total = self->measureOnsetFrames;
         // notes §11
-        double   lead    = gb_mean_callback_lead(self);
+        double   lead    = capture_bridge_callback_lead(&self->audio);
 
         // notes §12
         synthlib_log_line("measure: callback lead %.0f frames (host burst %u, this call %u)",
-                    lead, self->observedMaxFrames, self->lastCallFrames);
+                    lead, self->audio.observedMaxFrames, self->audio.lastCallFrames);
         double   oursNow = ((self->measureOnsetOurs > 0.0) ? self->measureOnsetOurs
-                           : gb_internal_latency_frames(self)) + lead;
+                           : capture_bridge_latency(&self->audio)) + lead;
         uint32_t ours    = (oursNow > 0.0) ? (uint32_t)oursNow : 0;
 
         // notes §13
         int      theirs = (total > ours) ? (int)(total - ours) : GB_MEASURE_TOO_EARLY;
 
         // notes §14
-        bool clean = (atomic_load(&self->ring.underflows) == self->measureTripUnderruns)
-                     && (atomic_load(&self->resyncs) == self->measureTripResyncs);
+        bool clean = (atomic_load(&self->audio.ring.underflows) == self->measureTripUnderruns)
+                     && (atomic_load(&self->audio.resyncs) == self->measureTripResyncs);
 
         self->measureTrips[self->measureTrip]  = (clean && (theirs > 0)) ? theirs : GB_MEASURE_TOO_EARLY;
         self->measureSigned[self->measureTrip] = clean ? ((int)total - (int)ours) : GB_MEASURE_NO_TRIP;   // notes §21
@@ -249,7 +249,7 @@ void gb_run_measurement(tGbBridge * self, float ** out, int32_t frames, uint64_t
         return;
     }
 
-    if ((double)self->measureFrames >= (GB_MEASURE_TIMEOUT_S * self->hostRate)) {
+    if ((double)self->measureFrames >= (GB_MEASURE_TIMEOUT_S * self->audio.hostRate)) {
         uint8_t off[3] = { (uint8_t)(0x80 | gb_measure_channel(self)), (uint8_t)atomic_load(&self->testNote), 0 };
 
         gb_midi_send_at(atomic_load(&self->midiDestination), off, 3, blockHostTime);
@@ -270,7 +270,7 @@ void gb_run_measurement(tGbBridge * self, float ** out, int32_t frames, uint64_t
 static bool gb_trips_compensated(tGbBridge * self) {
     int    signedTrips[GB_MEASURE_TRIPS];
     int    count = 0;
-    double perMs = (self->hostRate > 0.0) ? (self->hostRate / 1000.0) : 48.0;
+    double perMs = (self->audio.hostRate > 0.0) ? (self->audio.hostRate / 1000.0) : 48.0;
 
     for (int i = 0; i < self->measureTrip; i++) {
         if (self->measureSigned[i] != GB_MEASURE_NO_TRIP) {
@@ -354,7 +354,7 @@ static int gb_trip_result(tGbBridge * self) {
         deviation[j + 1] = key;
     }
 
-    double perMs     = (self->hostRate > 0.0) ? (self->hostRate / 1000.0) : 48.0;
+    double perMs     = (self->audio.hostRate > 0.0) ? (self->audio.hostRate / 1000.0) : 48.0;
     double limit     = fmax(GB_MEASURE_OUTLIER_MADS * 1.4826 * (double)deviation[count / 2],
                             GB_MEASURE_OUTLIER_FLOOR_MS * perMs);
     int    fastest   = 0;
@@ -381,8 +381,8 @@ void gb_store_measurement(tGbBridge * self) {
     int result = atomic_load(&self->measureLatency);
 
     // notes §15
-    unsigned underruns = (unsigned)(atomic_load(&self->ring.underflows) - self->measureUnderrunsAtStart);
-    int      resynced  = atomic_load(&self->resyncs) - self->measureResyncsAtStart;
+    unsigned underruns = (unsigned)(atomic_load(&self->audio.ring.underflows) - self->measureUnderrunsAtStart);
+    int      resynced  = atomic_load(&self->audio.resyncs) - self->measureResyncsAtStart;
 
     // notes §16
     bool compensated = atomic_load(&self->measureCompensatedRun);
@@ -438,7 +438,7 @@ void gb_store_measurement(tGbBridge * self) {
     }
 
     // notes §17
-    double measuredMs = (double)result / (self->hostRate / 1000.0);
+    double measuredMs = (double)result / (self->audio.hostRate / 1000.0);
     double seeded     = (measuredMs < GB_OFFSET_MIN_MS) ? GB_OFFSET_MIN_MS
                         : ((measuredMs > GB_OFFSET_MAX_MS) ? GB_OFFSET_MAX_MS : measuredMs);
 
@@ -447,17 +447,17 @@ void gb_store_measurement(tGbBridge * self) {
                  measuredMs, GB_OFFSET_MIN_MS, GB_OFFSET_MAX_MS, seeded);
     }
 
-    tMeasured * entry = gb_measured_for(self, gb_audio_key(self), destination, self->openDeviceFrames, true);
+    tMeasured * entry = gb_measured_for(self, gb_audio_key(self), destination, self->audio.openDeviceFrames, true);
 
     if (entry != NULL) {
         entry->hardwareSamples = (uint32_t)result;
         entry->offsetMs        = seeded;
         entry->compensated     = compensated;   // notes §21
-        entry->frames          = self->openDeviceFrames;   // gbBridge notes §70 - a legacy entry becomes this buffer's
+        entry->frames          = self->audio.openDeviceFrames;   // gbBridge notes §70 - a legacy entry becomes this buffer's
     }
-    self->measuredAtFrames = self->openDeviceFrames;
+    self->measuredAtFrames = self->audio.openDeviceFrames;
     self->measureEstimated = false;
-    self->offsetFrames     = self->openDeviceFrames;
+    self->offsetFrames     = self->audio.openDeviceFrames;
 
     atomic_store(&self->offsetMs, seeded);
     gb_remember_offset_pair(self, destination);
@@ -467,7 +467,7 @@ void gb_store_measurement(tGbBridge * self) {
     // click, and worse, the next +/- steps from the stale number and throws the reading away.
     gb_send_message(self, "gbOffset", (int)lround(seeded * 1000.0));
 
-    pthread_mutex_lock(&self->configLock);
+    pthread_mutex_lock(&self->audio.configLock);
     self->hardwareSamples    = (uint32_t)result;
     self->measureCompensated = compensated;
 
@@ -475,13 +475,13 @@ void gb_store_measurement(tGbBridge * self) {
         synthlib_log_line("measured: the device compensates its own latency - %d trips around zero, %.1f..%.1f ms. "
                           "Storing 0 ms: the host is told only GenBridge's own share",
                           atomic_load(&self->measureTripsUsed),
-                          (double)atomic_load(&self->measureTripLow) / (self->hostRate / 1000.0),
-                          (double)atomic_load(&self->measureTripHigh) / (self->hostRate / 1000.0));
+                          (double)atomic_load(&self->measureTripLow) / (self->audio.hostRate / 1000.0),
+                          (double)atomic_load(&self->measureTripHigh) / (self->audio.hostRate / 1000.0));
     }
 
     uint32_t nowLatency = gb_capturing(self) ? gb_report_latency(self) : 0;
 
-    pthread_mutex_unlock(&self->configLock);
+    pthread_mutex_unlock(&self->audio.configLock);
 
     // notes §18
     char trips[128];
@@ -493,7 +493,7 @@ void gb_store_measurement(tGbBridge * self) {
         at += snprintf(&trips[at], sizeof(trips) - (size_t)at, "%s%.1f",
                        (i == 0) ? "" : "/",
                        (self->measureTrips[i] > 0)
-                       ? ((double)self->measureTrips[i] / (self->hostRate / 1000.0)) : -1.0);
+                       ? ((double)self->measureTrips[i] / (self->audio.hostRate / 1000.0)) : -1.0);
     }
 
     synthlib_log_line("measured: %d of %d trips used [%s], range %.1f..%.1f ms, spread %d frames (%.1f ms). "
@@ -501,16 +501,16 @@ void gb_store_measurement(tGbBridge * self) {
              "share %d (ring %.0f of %.0f), hardware %d (%.1f ms). floor %.4f, triggered at "
              "%.4f, underruns %u resyncs %d during. '%s' -> '%s'",
              atomic_load(&self->measureTripsUsed), GB_MEASURE_TRIPS, trips,
-             (double)atomic_load(&self->measureTripLow) / (self->hostRate / 1000.0),
-             (double)atomic_load(&self->measureTripHigh) / (self->hostRate / 1000.0),
+             (double)atomic_load(&self->measureTripLow) / (self->audio.hostRate / 1000.0),
+             (double)atomic_load(&self->measureTripHigh) / (self->audio.hostRate / 1000.0),
              atomic_load(&self->measureTripSpread),
-             (double)atomic_load(&self->measureTripSpread) / (self->hostRate / 1000.0),
+             (double)atomic_load(&self->measureTripSpread) / (self->audio.hostRate / 1000.0),
              atomic_load(&self->measureOnset), atomic_load(&self->measureOurs),
-             atomic_load(&self->measureFillSeen), self->setpointFrames, result,
-             (double)result / (self->hostRate / 1000.0),
+             atomic_load(&self->measureFillSeen), self->audio.setpointFrames, result,
+             (double)result / (self->audio.hostRate / 1000.0),
              (double)atomic_load(&self->measureFloorSeen), (double)atomic_load(&self->measureTriggerPeak),
-             (unsigned)(atomic_load(&self->ring.underflows) - self->measureUnderrunsAtStart),
-             atomic_load(&self->resyncs) - self->measureResyncsAtStart,
+             (unsigned)(atomic_load(&self->audio.ring.underflows) - self->measureUnderrunsAtStart),
+             atomic_load(&self->audio.resyncs) - self->measureResyncsAtStart,
              gb_audio_key(self), destination);
 
     gb_publish_measurement(self);

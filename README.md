@@ -245,7 +245,8 @@ too. Only the CLI itself and the self-test stay behind.
 `SynthLib/plugin/` - the VST3 COM plumbing, the Audio Unit's C interface and both editor windows -
 the same ones G2Alike's plug-in uses, and `plugin/gbPlugin.c` is the whole of GenBridge's side: two
 variants, a parameter description, and what a block, a note or a saved state turns into. What
-GenBridge *does* is in `plugin/gbBridge.c` (the device, the ring, the clock),
+GenBridge *does* is in `plugin/gbBridge.c` (which device, its settings, MIDI and the parameters; the device, ring and clock themselves are
+SynthLib's `audio/captureBridge.c`),
 `plugin/gbMeasure.c` (the round-trip measurement), `plugin/gbState.c` (the saved format),
 `plugin/gbParams.c` (what the parameters are) and `plugin/gbDraw.c` (the panel), which is also what lets
 the same code be read - and in places shared - by the sibling projects. The rule is simple enough to

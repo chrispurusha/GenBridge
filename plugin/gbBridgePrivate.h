@@ -32,25 +32,16 @@
 
 #include <CoreAudio/CoreAudio.h>
 
+#include "captureBridge.h"
 #include "device.h"
-#include "drift.h"
 #include "gbBridge.h"
 #include "gbMidi.h"
 #include "gbParams.h"
-#include "resampler.h"
-#include "ring.h"
 
 // ── The tunings ─────────────────────────────────────────────────────────────
 
 // notes §2
 #define GB_TARGET_AUTO    (0.0)
-
-// notes §3
-#define GB_AUTO_MARGIN    (1.25)
-
-// How long to watch the host's real block size before trusting it, and how much has to be on the
-// table before disturbing the host's delay compensation to claim it.
-#define GB_SETTLE_SECONDS    (2.0)
 
 // notes §4
 #define GB_DEVICE_SETTLE_MS  (250.0)
@@ -58,13 +49,6 @@
 
 // notes §5
 #define GB_OFFSET_SETTLE_MS  (400.0)
-#define GB_RETUNE_MIN_GAIN   (64.0)      // frames
-
-// gbBridge notes §79 - how fast the host's pace may wander, as a share of the time passed, and how many
-// callbacks off it counts as a stop
-#define GB_PACE_FOLLOW       (0.004)
-#define GB_PACE_RESTART      (8.0)
-
 // How long to listen for the note before giving up, and how far above the noise floor counts as an
 // onset.
 #define GB_MEASURE_TIMEOUT_S  (1.5)
@@ -127,9 +111,6 @@
 #define GB_DEFAULT_RATE       (48000.0)
 #define GB_MAX_REMEMBERED     (32)
 #define GB_FRAMES_SHOWN_DEFAULT (32)     // gbBridge.c notes §72 - the Buffer parameter's default, gGbFrames[1]
-#define GB_FRAMES_POLL_MS     (1000.0)   // how often the device's size is looked at while waiting
-#define GB_FRAMES_WAIT_MS     (15000.0)  // how long a device is given: the Analog Keys takes almost 10 s
-
 // ── The tables the state blob carries ───────────────────────────────────────
 
 // notes §11
@@ -153,12 +134,12 @@ typedef struct {
     float    trim;
 } tDeviceSettings;
 
-// The block-size observation, and where it has got to.
-typedef enum { eRetuneWatching = 0, eRetuneRequested, eRetuneSettled, eRetuneBlocked } tRetuneState;
-
 typedef enum { eMeasureIdle = 0, eMeasureSettle, eMeasureFloor, eMeasureListening } tMeasureState;
 
 struct tGbBridge {
+    // The device, its buffer and its clock: SynthLib's. notes §21
+    tCaptureBridge         audio;
+
     // notes §13
     tGbHostOps          hostOps;
 
@@ -169,9 +150,6 @@ struct tGbBridge {
     // see its comment. Atomic because those are genuinely different threads, not for ordering.
     _Atomic uint32_t       reportedLatency;
 
-    // notes §14
-    _Atomic double         eventRate;
-
     // notes §15
     _Atomic double         pipelineAvg;
 
@@ -179,44 +157,6 @@ struct tGbBridge {
     // note where they are counted.
     _Atomic uint32_t       eventsIn;
     _Atomic uint32_t       eventsOut;
-
-    // AUDIO THREAD ONLY, and it is the whole state of the block timeline: the wall time at which
-    // the frames handed over so far run out. See block_host_time().
-    uint64_t               nextBlockHostTime;
-
-    // The unmodelled clock, read at the top of the current block, and the model's answer for the
-    // same block. Their difference is the frames already handed over inside this callback. AUDIO
-    // THREAD ONLY.
-    uint64_t               blockActualHostTime;
-    uint64_t               blockHostTimeNow;
-
-    // Whether the current call opened a new audio callback, and what the previous call was, which
-    // is how that is decided. AUDIO THREAD ONLY.
-    bool                   blockStartsCycle;
-    uint64_t               lastCallHostTime;
-    uint32_t               lastCallFrames;
-
-    // notes §16
-    uint32_t               burstFrames;
-    double                 burstAhead;        // gbBridge notes §79 - the furthest past the host's pace in this burst
-    double                 paceAhead;         // ...and now, as of paceHostTime
-    uint64_t               paceHostTime;
-    unsigned               resyncsLogged;     // the worker's
-    uint32_t               burstBefore;
-
-    _Atomic double         snapHostRate;
-    _Atomic double         snapRatio;
-    _Atomic double         snapSetpoint;
-    _Atomic uint32_t       snapDeviceLatency;
-
-    // The block-size observation, and where it has got to.
-    _Atomic tRetuneState   retuneState;
-    _Atomic bool           revertWanted;
-
-    // What the conservative floor would have picked, and whether the setpoint in force came from
-    // the user rather than from it. Both are written under configLock on the open path.
-    double                 recommendedSetpoint;
-    bool                   manualSetpoint;
     _Atomic int            midiDestination;     // -1 = none: sends nothing
 
     // gbBridge notes §76 - a saved destination that is absent is waited for by NAME, not replaced by slot 0
@@ -288,11 +228,6 @@ struct tGbBridge {
     // worker decides what to do about it.
     _Atomic bool           latencyStale;
 
-    // Phase marks inside one reconfigure, for the lock-hold breakdown. Worker thread only.
-    double                 gPhaseIdle;
-    double                 gPhaseProps;
-    double                 gPhaseOpen;
-
     // The offset moved and the host has not been told yet, and when it last moved - see
     // GB_OFFSET_SETTLE_MS.
     _Atomic bool           offsetDirty;
@@ -322,32 +257,15 @@ struct tGbBridge {
     // the open), read by publish_latency_breakdown() - which is called both with configLock held and
     // without it, so it can take neither and this has to carry its own guarantee.
     _Atomic uint32_t       hardwareSamples;
-    uint32_t               observedMaxFrames;
-    uint64_t               observedFrames;
-    uint32_t               openDeviceFrames;
     uint32_t               offsetFrames;      // gbBridge.c notes §70 - the device buffer the correction in force belongs to
     uint32_t               measuredAtFrames;  // the buffer the measurement in use was taken at
     bool                   measureEstimated;  // carried over from another buffer size - re-measure
-
-    // The host-clock instant of the most recent capture callback. Written by the device thread,
-    // read by the audio thread; see latency_frames_measured() for why occupancy alone is not enough.
-    _Atomic uint64_t       lastWriteHostTime;
-    _Atomic bool           needResync;
     _Atomic float          trimGain;
     _Atomic bool           deviceDirty;
-    _Atomic double         framesRetryAtMs;   // gbBridge.c notes §71 - next look at a buffer the device has not yet taken; 0 = none
-    double                 framesWaitSinceMs; // when the current wait began
-    uint32_t               framesWaitFor;     // the size being waited for
-    AudioObjectID          framesWaitDevice;  // on this device
 
     // When the last device/rate/frames request arrived, so a burst of them can settle into one
     // device change - see GB_DEVICE_SETTLE_MS.
     _Atomic double         lastDeviceRequestMs;
-
-    // The device this bridge holds in the host-wide record of shared devices (gbBridge.c notes §75); 0 = none.
-    // What to hand back on close lives in that record, not here: it is the device's, not ours.
-    AudioObjectID          sharedDevice;
-    _Atomic int            resyncs; // how often the ring had to be snapped back; 0 is healthy
     _Atomic bool           workerQuit;
     _Atomic int            wantedDevice;
     _Atomic bool           savedDevicePending; // a project named a device; honour it, not a slot
@@ -360,27 +278,12 @@ struct tGbBridge {
     _Atomic bool           deviceChosenByHand; // the next open follows a device picked in the panel
     _Atomic int            wantedChannels;
     _Atomic int            wantedFirstChannel;
-    // Written by the worker under configLock, read by the CoreAudio IO thread (capture_callback,
-    // which takes no lock and must not) and by the audio thread's pre-trylock parameter pass. Three
-    // threads, so it cannot be a plain int whatever the practical consequence of a torn read is.
-    _Atomic uint32_t       captureChannels;
 
     // Set by the last successful open; read by the parameter handlers. Plain members rather than
     // atomics: only the worker writes them, and only under configLock, which process() holds
     // whenever it reads them.
     int                    appliedDevice;
-    double                 appliedRate;
-    uint32_t               appliedFrames;
-    uint32_t               appliedChannels;
-    uint32_t               appliedFirstChannel;
-    float *                widen;
-
-    // Set by reconfigure() around its close/open pair; see close_capture_locked(). Worker only.
-    AudioObjectID          keepSettingsFor;
-
-    pthread_mutex_t        configLock; // held by the worker while swapping devices; trylocked in process()
     pthread_mutex_t        reconfigLock; // gbBridge.c notes §73 - one reconfigure or close at a time; always taken BEFORE configLock
-    double                 openUnlockedMs; // gbBridge.c notes §73 - how long the last open ran with configLock released
     pthread_mutex_t        wakeMutex;
     pthread_cond_t         wakeCond;
     pthread_t              worker;
@@ -390,23 +293,8 @@ struct tGbBridge {
     tDeviceSettings        remembered[GB_MAX_REMEMBERED];
     uint32_t               rememberedCount;
 
-    tRing                  ring;
-    tResampler             resampler;
-    tDrift                 drift;
-    tDeviceStream          capture;
-
     // notes §19
     char                   deviceSelector[DEVICE_UID_LEN];
-    double                 hostRate;
-    uint32_t               hostMaxFrames;
-    double                 nominalRatio;
-    double                 setpointFrames;
-    uint32_t               deviceLatency;
-    uint32_t               pullCapacity;
-    float *                pullBuffer;
-    float *                interleaved;
-    _Atomic bool           running;
-    bool                   primed;
 
     // THE BLOB THE HOST LAST ASKED FOR, kept so the wrapper has something to point at. A
     // std::string returned by value did this for free; a C caller needs the bytes to outlive the
@@ -431,9 +319,9 @@ struct tGbBridge {
 
 // IS THERE AUDIO TO WORK WITH? Not "is a device running" - that was the same question until the
 // host-input mode existed, and the difference is why Measure did nothing in it: gb_start_measurement()
-// tested self->running, which only open_capture_locked() ever sets.
+// tested self->audio.running, which only open_capture_locked() ever sets.
 static inline bool gb_capturing(tGbBridge * self) {
-    return (atomic_load(&self->captureSource) == GB_SOURCE_HOST) || atomic_load(&self->running);
+    return (atomic_load(&self->captureSource) == GB_SOURCE_HOST) || atomic_load(&self->audio.running);
 }
 
 // The audio half of the (audio, MIDI) pair, whichever mode is in force.
@@ -445,13 +333,9 @@ static inline const char * gb_audio_key(tGbBridge * self) {
 // notes §20
 
 void gb_lock_config_from_host(tGbBridge * self, const char * who);
-double gb_internal_latency_frames(tGbBridge * self);
-double gb_latency_frames_measured(tGbBridge * self, double fillFrames, uint64_t at);
 uint32_t gb_internal_latency(tGbBridge * self);
 uint32_t gb_report_latency(tGbBridge * self);
-double gb_mean_callback_lead(tGbBridge * self);
 uint8_t gb_measure_channel(tGbBridge * self);
-double gb_frames_between(tGbBridge * self, uint64_t from, uint64_t to);
 void gb_send_latency_changed(tGbBridge * self);
 void gb_send_message(tGbBridge * self, const char * id, int value);
 void gb_wake_worker(tGbBridge * self);

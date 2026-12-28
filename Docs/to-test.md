@@ -181,3 +181,6 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
 - [ ] **Tempo changes in Live (2026-12-22).** Swing the tempo hard while playing through GenBridge. It should not
   drop out or change its latency. With `touch /tmp/genbridge-log`, `/tmp/genbridge.log` says "buffer started
   again" or "retuned UP" if it does (gbBridge notes §79). Checked only against a simulated host so far.
+
+- [ ] **The engine moved to SynthLib (2026-12-28).** GenBridge should be just as it was: open a set that uses it, play, change the buffer size and the
+  device. Six simulated sessions gave the same output before and after, and the Analog Keys opened with the same latency; not yet tried in Live.

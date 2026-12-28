@@ -39,35 +39,21 @@
 // FILE-LOCAL, AND FORWARD-DECLARED. A class let its members call each other in
 // any order; a C file does not, and these are the ones nothing outside this file
 // needs to see.
-static uint64_t gb_block_host_time(tGbBridge * self, int32_t frames);
-static void gb_capture_callback(void * user, const float * input, float * output, uint32_t frames);
 static uint8_t gb_channel_for(tGbBridge * self, int16_t incoming);
 static void gb_close_capture(tGbBridge * self);
 static void gb_close_capture_locked(tGbBridge * self);
 static void gb_device_list_changed(void * user);
-static uint64_t gb_host_time_for(tGbBridge * self, uint64_t blockHostTime, int32_t sampleOffset);
-static double gb_latency_frames_for_fill(tGbBridge * self, double fillFrames);
-static double gb_minimum_setpoint(tGbBridge * self, uint32_t deviceFrames);
-static double gb_minimum_setpoint_for(tGbBridge * self, uint32_t hostFrames, uint32_t deviceFrames);
-static double gb_minimum_setpoint_for_host(tGbBridge * self, uint32_t hostFrames);
-static double gb_now_ms(void);
 static void gb_publish_midi_waiting(tGbBridge * self, bool waiting, const char * name);
 static void gb_resolve_pending_midi(tGbBridge * self);
-static void gb_observe_block(tGbBridge * self, int32_t frames);
-static void gb_observe_burst(tGbBridge * self, int32_t frames);
 static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info);
-static void gb_publish_config_snapshot(tGbBridge * self);
 static void gb_publish_latency_breakdown(tGbBridge * self);
 static void gb_publish_status(tGbBridge * self, float ** out, int32_t frames, double fill);
 static void gb_publish_waiting(tGbBridge * self, bool waiting, const char * name);
 static bool gb_resolve_slot(const tDeviceInfo * list, uint32_t count, int slot, tDeviceInfo * out);
 static void gb_retune(tGbBridge * self);
-static void gb_revert_retune(tGbBridge * self);
 static void gb_send_controller(tGbBridge * self, uint32_t id, double value, uint64_t hostTime);
 static void gb_send_slot(tGbBridge * self);
-static void gb_silence(float ** out, int32_t frames);
 static uint32_t gb_snapshot_latency(tGbBridge * self);
-static double gb_snapshot_latency_frames(tGbBridge * self);
 static void gb_start_worker(tGbBridge * self);
 static void gb_stop_worker(tGbBridge * self);
 static void gb_worker_loop(tGbBridge * self);
@@ -86,6 +72,28 @@ static void gb_device_list_changed(void * user) {
     gb_send_message(self, "gbTitles", 1);      // notes §78 - the host's own panel lists the names too
 }
 
+// The audio thread's among others
+static void gb_audio_wake(void * user) {
+    gb_wake_worker((tGbBridge *)user);
+}
+
+// notes §75 - another GenBridge set the device this one is on, so this one reopens and its panel shows it
+static void gb_audio_moved(void * user, uint32_t frames, double rate) {
+    tGbBridge * self = (tGbBridge *)user;
+
+    if (frames > 0) {
+        atomic_store(&self->wantedFrames, (int)frames);
+        atomic_store(&self->shownFrames, (int)frames);
+        gb_send_message(self, "gbFrames", (int)frames);
+    }
+
+    if (rate > 0.0) {
+        atomic_store(&self->wantedRate, rate);
+        gb_send_message(self, "gbRate", (int)rate);
+    }
+    gb_request_device(self);
+}
+
 // CoreMIDI's thread: the destination names moved, and an awaited destination may have arrived.
 static void gb_midi_list_changed(void * user) {
     tGbBridge * self = (tGbBridge *)user;
@@ -96,11 +104,11 @@ static void gb_midi_list_changed(void * user) {
 
 // notes §2
 void gb_lock_config_from_host(tGbBridge * self, const char * who) {
-    double began  = gb_now_ms();
+    double began  = capture_bridge_now_ms();
 
-    pthread_mutex_lock(&self->configLock);
+    pthread_mutex_lock(&self->audio.configLock);
 
-    double waited = gb_now_ms() - began;
+    double waited = capture_bridge_now_ms() - began;
 
     if (waited >= 20.0) {
         synthlib_log_line("HOST THREAD BLOCKED: %s waited %.0f ms for configLock - a device open was in "
@@ -108,92 +116,31 @@ void gb_lock_config_from_host(tGbBridge * self, const char * who) {
     }
 }
 
-// notes §3
-static void gb_publish_config_snapshot(tGbBridge * self) {
-    atomic_store(&self->snapHostRate, self->hostRate);
-    atomic_store(&self->snapRatio, self->nominalRatio);
-    atomic_store(&self->snapSetpoint, self->setpointFrames);
-    atomic_store(&self->snapDeviceLatency, self->deviceLatency);
-}
-
-// The snapshot's version of gb_internal_latency_frames(self). Safe from any thread; never touches a
-// field the worker can be rewriting.
-static double gb_snapshot_latency_frames(tGbBridge * self) {
-    // notes §4
-    double ratio = atomic_load(&self->snapRatio);
-
-    if (ratio <= 0.0) {
-        return 0.0;    // mid-swap, or nothing open: no latency to report rather than inf
-    }
-    // Before a block has run there is nothing measured yet, so the setpoint is the estimate.
-    return (atomic_load(&self->snapSetpoint) + resampler_latency_frames() + (double)atomic_load(&self->snapDeviceLatency))
-           / ratio;
-}
-
 static uint32_t gb_snapshot_latency(tGbBridge * self) {
-    double total = gb_snapshot_latency_frames(self);
+    double total = capture_bridge_snapshot_latency(&self->audio);
 
     if (self->instrument) {
-        total += (atomic_load(&self->offsetMs) / 1000.0) * atomic_load(&self->snapHostRate);
+        total += (atomic_load(&self->offsetMs) / 1000.0) * atomic_load(&self->audio.snapHostRate);
     }
-    total += (atomic_load(&self->extraLatencyMs) / 1000.0) * atomic_load(&self->snapHostRate);
+    total += (atomic_load(&self->extraLatencyMs) / 1000.0) * atomic_load(&self->audio.snapHostRate);
 
     return (total > 0.0) ? (uint32_t)total : 0;
 }
 
-// The pipeline's delay for a given ring occupancy. A sample read out of a ring holding `fill`
-// frames entered it `fill` frames ago, so the occupancy IS the delay - the rest is what the
-// resampler and the device's own converters add.
-static double gb_latency_frames_for_fill(tGbBridge * self, double fillFrames) {
-    double inputFrames = fillFrames + resampler_latency_frames() + (double)self->deviceLatency;
-
-    if (self->nominalRatio <= 0.0) {
-        return 0.0;
-    }
-    // Reported in the HOST's frames, and the ring is measured in the device's.
-    return inputFrames / self->nominalRatio;
-}
-
-double gb_internal_latency_frames(tGbBridge * self) {
-    return gb_latency_frames_for_fill(self, self->setpointFrames);
-}
-
-// notes §5
-double gb_latency_frames_measured(tGbBridge * self, double fillFrames, uint64_t at) {
-    if (self->nominalRatio <= 0.0) {
-        return 0.0;
-    }
-    double buffered   = (double)self->deviceLatency - (double)self->openDeviceFrames;
-
-    if (buffered < 0.0) {
-        buffered = 0.0;
-    }
-    double inRing     = fillFrames + buffered + resampler_latency_frames();
-
-    // notes §6
-    double sinceWrite = gb_frames_between(self, atomic_load(&self->lastWriteHostTime), at);
-    double sanest     = ((double)self->openDeviceFrames * 4.0) / self->nominalRatio;
-
-    if ((atomic_load(&self->lastWriteHostTime) == 0) || (sinceWrite > sanest)) {
-        sinceWrite = 0.0;
-    }
-    return sinceWrite + (inRing / self->nominalRatio);
-}
-
 uint32_t gb_internal_latency(tGbBridge * self) {
-    double total = gb_internal_latency_frames(self);
+    double total = capture_bridge_latency(&self->audio);
 
     return (total > 0.0) ? (uint32_t)total : 0;
 }
 
 uint32_t gb_report_latency(tGbBridge * self) {
-    double total = gb_internal_latency_frames(self);
+    double total = capture_bridge_latency(&self->audio);
 
     // notes §7
     if (self->instrument) {
-        total += (atomic_load(&self->offsetMs) / 1000.0) * self->hostRate;
+        total += (atomic_load(&self->offsetMs) / 1000.0) * self->audio.hostRate;
     }
-    total += (atomic_load(&self->extraLatencyMs) / 1000.0) * self->hostRate;
+    total += (atomic_load(&self->extraLatencyMs) / 1000.0) * self->audio.hostRate;
 
     return (total > 0.0) ? (uint32_t)total : 0;
 }
@@ -208,104 +155,6 @@ static uint8_t gb_channel_for(tGbBridge * self, int16_t incoming) {
 // gbMeasure notes §20 - the test note goes where a played note would
 uint8_t gb_measure_channel(tGbBridge * self) {
     return gb_channel_for(self, (int16_t)atomic_load(&self->lastNoteChannel));
-}
-
-// notes §9
-static uint64_t gb_block_host_time(tGbBridge * self, int32_t frames) {
-    uint64_t now     = AudioGetCurrentHostTime();
-
-    // notes §10
-    self->blockActualHostTime = now;
-    uint64_t start   = now;
-    double   rate    = atomic_load(&self->eventRate);
-
-    // notes §11
-    double   gap     = gb_frames_between(self, self->lastCallHostTime, now);
-
-    self->blockStartsCycle    = (self->lastCallHostTime == 0) || (gap > ((double)self->lastCallFrames * 0.5));
-    self->lastCallHostTime    = now;
-    self->lastCallFrames      = (uint32_t)frames;
-
-    // notes §12
-    if (self->nextBlockHostTime > now) {
-        start = self->nextBlockHostTime;
-    }
-    // notes §13
-    double   cycle   = (double)self->hostMaxFrames * 8.0;
-
-    if ((double)self->observedMaxFrames * 2.0 > cycle) {
-        cycle = (double)self->observedMaxFrames * 2.0;
-    }
-
-    if (cycle < 4096.0) {
-        cycle = 4096.0;
-    }
-
-    if (rate > 0.0) {
-        uint64_t ceiling = now + AudioConvertNanosToHostTime(
-            (uint64_t)((cycle / rate) * 1.0e9));
-
-        if (start > ceiling) {
-            start = now;
-        }
-    }
-    // notes §14
-    double   advance = (double)frames;
-
-    if (rate > 0.0) {
-        double ahead = gb_frames_between(self, now, start);
-        double allow = (self->observedMaxFrames > 0) ? (double)self->observedMaxFrames : (double)self->hostMaxFrames;
-
-        if (ahead > allow) {
-            double shave = (ahead - allow);
-            double most  = advance * 0.02;
-
-            advance -= (shave > most) ? most : shave;
-        }
-    }
-    self->nextBlockHostTime = (rate > 0.0)
-                        ? start + AudioConvertNanosToHostTime(
-        (uint64_t)((advance / rate) * 1.0e9))
-                        : 0;
-
-    self->blockHostTimeNow  = start;
-
-    return start;
-}
-
-// HOW FAR INTO A CALLBACK AN AVERAGE BLOCK SITS. A host that hands over one block per callback
-// has none of this; one that delivers 512 in four 128s has a block starting 0, 128, 256 or 384
-// frames in, averaging 192. Audio thread only, and both figures it reads are audio-thread state.
-double gb_mean_callback_lead(tGbBridge * self) {
-    double burst = (double)self->observedMaxFrames;
-    double call  = (double)self->lastCallFrames;
-
-    return (burst > call) ? ((burst - call) / 2.0) : 0.0;
-}
-
-// How many of the host's frames separate two host-clock instants. 0 if they are the wrong way
-// round, which is what a caller wants everywhere it is used here.
-double gb_frames_between(tGbBridge * self, uint64_t from, uint64_t to) {
-    double rate = atomic_load(&self->eventRate);
-
-    if ((to <= from) || (rate <= 0.0)) {
-        return 0.0;
-    }
-    return ((double)AudioConvertHostTimeToNanos(to - from) / 1.0e9) * rate;
-}
-
-// WHERE AN EVENT BELONGS IN WALL TIME, from where it belongs in the block. Offset 0 is the top
-// of this block, which is now; anything later is that many frames into the future and CoreMIDI
-// will hold it until then.
-static uint64_t gb_host_time_for(tGbBridge * self, uint64_t blockHostTime, int32_t sampleOffset) {
-    double rate  = atomic_load(&self->eventRate);
-
-    if ((sampleOffset <= 0) || (rate <= 0.0)) {
-        return blockHostTime;
-    }
-    double nanos = ((double)sampleOffset / rate) * 1.0e9;
-
-    return blockHostTime + AudioConvertNanosToHostTime((uint64_t)nanos);
 }
 
 // notes §15
@@ -368,88 +217,6 @@ static void gb_send_controller(tGbBridge * self, uint32_t id, double value, uint
     gb_midi_send_at(destination, message, 3, hostTime);
 }
 
-// notes §79 - how far past the host's own steady pace this call asks for audio, in frames
-static double gb_frames_ahead(tGbBridge * self, int32_t frames) {
-    double usual   = (double)((self->observedMaxFrames > 0) ? self->observedMaxFrames : self->hostMaxFrames);
-    double elapsed = gb_frames_between(self, self->paceHostTime, self->blockActualHostTime);
-    double before  = self->paceAhead - elapsed;      // below 0: a late one
-    double follow  = elapsed * GB_PACE_FOLLOW;
-
-    if ((self->paceHostTime == 0) || (fabs(before) > (usual * GB_PACE_RESTART))) {
-        before = 0.0;                                // a start, or a stop in between
-    } else {
-        before = (before < 0.0) ? fmin(before + follow, 0.0) : fmax(before - follow, 0.0);
-    }
-    self->paceHostTime = self->blockActualHostTime;
-    self->paceAhead    = before + (double)frames;
-
-    return self->paceAhead;
-}
-
-// notes §16
-static void gb_observe_burst(tGbBridge * self, int32_t frames) {
-    double ahead = gb_frames_ahead(self, frames);
-
-    // notes §17
-    self->burstBefore = self->blockStartsCycle ? 0 : self->burstFrames;
-
-    if ((self->observedMaxFrames > 0) && (self->burstBefore > self->observedMaxFrames)) {
-        self->burstBefore = self->observedMaxFrames;
-    }
-
-    if (self->blockStartsCycle) {
-        // notes §18, §79
-        uint32_t ceiling = (self->hostMaxFrames > 0) ? (self->hostMaxFrames * 4) : 8192;
-
-        uint32_t needed  = (uint32_t)fmin((double)self->burstFrames, ceil(fmax(self->burstAhead, 0.0)));
-
-        if ((needed > self->observedMaxFrames) && (needed <= ceiling)) {
-            self->observedMaxFrames = needed;
-        }
-        self->burstFrames = (uint32_t)frames;
-        self->burstAhead  = ahead;
-    } else {
-        self->burstFrames += (uint32_t)frames;
-        self->burstAhead   = fmax(self->burstAhead, ahead);
-    }
-}
-
-static void gb_observe_block(tGbBridge * self, int32_t frames) {
-    // notes §19
-    if (self->running && (self->observedMaxFrames > 0) && (self->retuneState != eRetuneRequested)) {
-        double needed = gb_minimum_setpoint_for_host(self, self->observedMaxFrames) * GB_AUTO_MARGIN;
-
-        if (needed > (self->setpointFrames + GB_RETUNE_MIN_GAIN)) {
-            self->retuneState = eRetuneRequested;
-            gb_wake_worker(self);
-            return;
-        }
-    }
-
-    if (self->retuneState != eRetuneWatching) {
-        return;
-    }
-    self->observedFrames += (uint64_t)frames;
-
-    if ((double)self->observedFrames < (GB_SETTLE_SECONDS * self->hostRate)) {
-        return;
-    }
-    double candidate = gb_minimum_setpoint_for_host(self, self->observedMaxFrames) * GB_AUTO_MARGIN;
-
-    // Nothing to gain if the host is using what it declared.
-    if (self->observedMaxFrames >= self->hostMaxFrames) {
-        self->retuneState = eRetuneSettled;
-        return;
-    }
-
-    if ((self->setpointFrames - candidate) >= GB_RETUNE_MIN_GAIN) {
-        self->retuneState = eRetuneRequested;
-        gb_wake_worker(self);
-    } else {
-        self->retuneState = eRetuneSettled;
-    }
-}
-
 // Peak-hold with a slow decay, which is what makes a meter readable: a true instantaneous peak
 // on a 30 Hz repaint shows almost nothing of a transient.
 static void gb_publish_status(tGbBridge * self, float ** out, int32_t frames, double fill) {
@@ -477,9 +244,9 @@ static void gb_publish_status(tGbBridge * self, float ** out, int32_t frames, do
     atomic_store(&status->peakRight, (peak[1] > heldRight) ? peak[1] : heldRight);
 
     atomic_store(&status->fillFrames, fill);
-    atomic_store(&status->driftPpm, drift_measured_ppm(&self->drift));
-    atomic_store(&status->underruns, (int)atomic_load(&self->ring.underflows));
-    atomic_store(&status->resyncs, (int)atomic_load(&self->resyncs));
+    atomic_store(&status->driftPpm, drift_measured_ppm(&self->audio.drift));
+    atomic_store(&status->underruns, (int)atomic_load(&self->audio.ring.underflows));
+    atomic_store(&status->resyncs, (int)atomic_load(&self->audio.resyncs));
 }
 
 // notes §20
@@ -497,36 +264,6 @@ void gb_send_message(tGbBridge * self, const char * id, int value) {
     // the bridge knows is that it has something to say and what to call it; see tGbHostOps.
     if (self->hostOps.send_message != NULL) {
         self->hostOps.send_message(self->hostOps.user, id, value);
-    }
-}
-
-static void gb_silence(float ** out, int32_t frames) {
-    for (int c = 0; c < GB_CHANNELS; c++) {
-        memset(out[c], 0, (size_t)frames * sizeof(float));
-    }
-}
-
-// notes §21
-static void gb_capture_callback(void * user, const float * input, float * output, uint32_t frames) {
-    (void)output;
-
-    tGbBridge *   self   = (tGbBridge *)user;
-    const float * source = input;
-
-    if (self->captureChannels == 1) {
-        for (uint32_t i = 0; i < frames; i++) {
-            self->widen[(i * 2) + 0] = input[i];
-            self->widen[(i * 2) + 1] = input[i];
-        }
-
-        source = self->widen;
-    }
-    // WHEN THE NEWEST FRAME IN THE RING GOT HERE. Without it the ring's occupancy cannot be
-    // turned into an age: see gb_latency_frames_measured(self).
-    atomic_store(&self->lastWriteHostTime, AudioGetCurrentHostTime());
-
-    if (!ring_write(&self->ring, source, frames)) {
-        atomic_store(&self->needResync, true);
     }
 }
 
@@ -557,15 +294,8 @@ void gb_wake_worker(tGbBridge * self) {
     pthread_mutex_unlock(&self->wakeMutex);
 }
 
-static double gb_now_ms(void) {
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ((double)ts.tv_sec * 1000.0) + ((double)ts.tv_nsec / 1.0e6);
-}
-
 void gb_request_device(tGbBridge * self) {
-    atomic_store(&self->lastDeviceRequestMs, gb_now_ms());
+    atomic_store(&self->lastDeviceRequestMs, capture_bridge_now_ms());
     atomic_store(&self->deviceDirty, true);
     gb_wake_worker(self);
 }
@@ -611,11 +341,11 @@ static void gb_worker_loop(tGbBridge * self) {
 
         while (!self->wakeFlag && !atomic_load(&self->workerQuit)) {
             // notes §71 - asleep until woken, or until a pending buffer retry falls due
-            double          retryAt = atomic_load(&self->framesRetryAtMs);
+            double          retryAt = atomic_load(&self->audio.framesRetryAtMs);
 
             // notes §76 - and once a second while a MIDI destination is awaited
             if (atomic_load(&self->midiNamePending)) {
-                double midiAt = gb_now_ms() + GB_MIDI_WAIT_POLL_MS;
+                double midiAt = capture_bridge_now_ms() + GB_MIDI_WAIT_POLL_MS;
 
                 retryAt = ((retryAt <= 0.0) || (midiAt < retryAt)) ? midiAt : retryAt;
             }
@@ -624,7 +354,7 @@ static void gb_worker_loop(tGbBridge * self) {
                 pthread_cond_wait(&self->wakeCond, &self->wakeMutex);
                 continue;
             }
-            double          wait    = retryAt - gb_now_ms();
+            double          wait    = retryAt - capture_bridge_now_ms();
 
             if (wait <= 0.0) {
                 break;
@@ -651,7 +381,7 @@ static void gb_worker_loop(tGbBridge * self) {
 
         // notes §23
         while (atomic_load(&self->deviceDirty) && !atomic_load(&self->workerQuit)) {
-            double waited = gb_now_ms() - atomic_load(&self->lastDeviceRequestMs);
+            double waited = capture_bridge_now_ms() - atomic_load(&self->lastDeviceRequestMs);
 
             if (waited >= GB_DEVICE_SETTLE_MS) {
                 break;
@@ -662,48 +392,18 @@ static void gb_worker_loop(tGbBridge * self) {
         if (!atomic_load(&self->workerQuit) && atomic_exchange(&self->deviceDirty, false)) {
             gb_reconfigure(self);
         }
-        // notes §71 - the device's size, looked at without disturbing it: reconfigured once it has
-        // taken the size, left alone if a whole wait passes
-        {
-            double retryAt = atomic_load(&self->framesRetryAtMs);
-
-            if (!atomic_load(&self->workerQuit) && (retryAt > 0.0) && (gb_now_ms() >= retryAt)) {
-                uint32_t now = device_buffer_frames(self->framesWaitDevice);
-
-                if (now == self->framesWaitFor) {
-                    atomic_store(&self->framesRetryAtMs, 0.0);
-                    synthlib_log_line("device took %u frames after %.1f s - reconfiguring for it", now,
-                                      (gb_now_ms() - self->framesWaitSinceMs) / 1000.0);
-                    gb_reconfigure(self);
-                } else if ((gb_now_ms() - self->framesWaitSinceMs) < GB_FRAMES_WAIT_MS) {
-                    atomic_store(&self->framesRetryAtMs, gb_now_ms() + GB_FRAMES_POLL_MS);
-                } else {
-                    atomic_store(&self->framesRetryAtMs, 0.0);
-                    synthlib_log_line("device stayed at %u frames - leaving it", now);
-                }
-            }
+        // notes §71
+        if (!atomic_load(&self->workerQuit) && capture_bridge_frames_arrived(&self->audio)) {
+            gb_reconfigure(self);
         }
 
         gb_resolve_pending_midi(self);
 
-        if (atomic_load(&self->retuneState) == eRetuneRequested) {
+        if (atomic_load(&self->audio.retuneState) == eRetuneRequested) {
             gb_retune(self);
         }
 
-        // notes §79
-        if ((unsigned)atomic_load(&self->resyncs) != self->resyncsLogged) {
-            self->resyncsLogged = (unsigned)atomic_load(&self->resyncs);
-
-            if (self->resyncsLogged != 0) {
-                synthlib_log_line("buffer started again (%u so far): %u underruns, setpoint %.0f, host %u of %u frames per callback",
-                                  self->resyncsLogged, atomic_load(&self->ring.underflows), atomic_load(&self->snapSetpoint),
-                                  self->observedMaxFrames, self->hostMaxFrames);
-            }
-        }
-
-        if (atomic_exchange(&self->revertWanted, false)) {
-            gb_revert_retune(self);
-        }
+        capture_bridge_log_resyncs(&self->audio);
 
         if (atomic_exchange(&self->measurePanic, false)) {
             synthlib_log_line("measure requested");
@@ -716,7 +416,7 @@ static void gb_worker_loop(tGbBridge * self) {
 
         // notes §24
         while (atomic_load(&self->offsetDirty) && !atomic_load(&self->workerQuit)) {
-            double waited = gb_now_ms() - atomic_load(&self->lastOffsetChangeMs);
+            double waited = capture_bridge_now_ms() - atomic_load(&self->lastOffsetChangeMs);
 
             if (waited >= GB_OFFSET_SETTLE_MS) {
                 break;
@@ -736,12 +436,12 @@ static void gb_worker_loop(tGbBridge * self) {
         // notes §25
         if (atomic_load(&self->latencyDirty)) {
             // notes §26
-            double ratio    = (atomic_load(&self->snapRatio) > 0.0) ? atomic_load(&self->snapRatio) : 1.0;
-            double perMs    = (atomic_load(&self->snapHostRate) > 0.0) ? (atomic_load(&self->snapHostRate) / 1000.0) : 48.0;
-            double ringPart = atomic_load(&self->snapSetpoint) / ratio;
-            double devPart  = (double)atomic_load(&self->snapDeviceLatency) / ratio;
+            double ratio    = (atomic_load(&self->audio.snapRatio) > 0.0) ? atomic_load(&self->audio.snapRatio) : 1.0;
+            double perMs    = (atomic_load(&self->audio.snapHostRate) > 0.0) ? (atomic_load(&self->audio.snapHostRate) / 1000.0) : 48.0;
+            double ringPart = atomic_load(&self->audio.snapSetpoint) / ratio;
+            double devPart  = (double)atomic_load(&self->audio.snapDeviceLatency) / ratio;
             double filtPart = resampler_latency_frames() / ratio;
-            double offPart  = (atomic_load(&self->offsetMs) / 1000.0) * atomic_load(&self->snapHostRate);
+            double offPart  = (atomic_load(&self->offsetMs) / 1000.0) * atomic_load(&self->audio.snapHostRate);
 
             synthlib_log_line("latency %u smp (%.1f ms) = pipeline %.0f (setpoint would say %.0f: ring "
                               "%.0f + device %.0f + filter %.0f) + measured %.0f (%.1f ms)",
@@ -780,9 +480,9 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
     // audio is coming from the host would keep hardware nobody is listening to - and on a device
     // that is also the host's own interface, it would keep imposing a buffer size on it.
     if (atomic_load(&self->captureSource) == GB_SOURCE_HOST) {
-        pthread_mutex_lock(&self->configLock);
+        pthread_mutex_lock(&self->audio.configLock);
         gb_close_capture_locked(self);
-        pthread_mutex_unlock(&self->configLock);
+        pthread_mutex_unlock(&self->audio.configLock);
 
         gb_publish_waiting(self, false, NULL);
 
@@ -808,9 +508,9 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
     // params notes §6 - an aligning instance captures nothing, so it holds no device either: one it
     // kept open would share the device with the instance it is aligning and pin its buffer size
     if (atomic_load(&self->role) == GB_ROLE_ALIGN) {
-        pthread_mutex_lock(&self->configLock);
+        pthread_mutex_lock(&self->audio.configLock);
         gb_close_capture_locked(self);
-        pthread_mutex_unlock(&self->configLock);
+        pthread_mutex_unlock(&self->audio.configLock);
         gb_publish_waiting(self, false, NULL);
         synthlib_log_line("role: ALIGN - no device opened (slot %d kept for a return to Capture)", index);
         return;
@@ -883,14 +583,14 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
     }
     // What gb_close_capture_locked(self) must NOT hand back, because we are about to reopen it. Zero
     // when the reconfigure is a genuine device change or a close, where the restore is right.
-    self->keepSettingsFor = found ? chosen.id : 0;
+    self->audio.keepSettingsFor = found ? chosen.id : 0;
 
-    double   heldFrom   = gb_now_ms();
+    double   heldFrom   = capture_bridge_now_ms();
 
-    self->openUnlockedMs  = 0.0;
-    pthread_mutex_lock(&self->configLock);
+    self->audio.openUnlockedMs  = 0.0;
+    pthread_mutex_lock(&self->audio.configLock);
     gb_close_capture_locked(self);
-    self->keepSettingsFor = 0;
+    self->audio.keepSettingsFor = 0;
 
     if (found) {
         // Recorded only on SUCCESS. Writing it before the attempt meant a device that failed to
@@ -899,14 +599,14 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
             snprintf(self->deviceSelector, sizeof(self->deviceSelector), "%s", chosen.uid);
             self->appliedDevice = index;
         } else {
-            self->running = false;
+            self->audio.running = false;
             synthlib_log_line("open failed - selection unchanged, staying closed");
         }
     }
-    uint32_t nowLatency = self->running ? gb_report_latency(self) : 0;
-    double   held       = gb_now_ms() - heldFrom - self->openUnlockedMs; // notes §73 - the time the host could wait
+    uint32_t nowLatency = self->audio.running ? gb_report_latency(self) : 0;
+    double   held       = capture_bridge_now_ms() - heldFrom - self->audio.openUnlockedMs; // notes §73 - the time the host could wait
 
-    pthread_mutex_unlock(&self->configLock);
+    pthread_mutex_unlock(&self->audio.configLock);
 
     // THE OTHER HALF OF THE SPINNING CURSOR. This is how long the worker owned the lock that
     // every host-thread entry point waits for; gb_lock_config_from_host(self) reports the wait from
@@ -917,9 +617,9 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
         synthlib_log_line("reconfigure held configLock for %.0f ms (close+probe %.0f, rate+buffer %.0f, "
                           "open %.0f, of which %.0f with it released) - anything the host asked of this plug-in on its "
                           "own thread waited behind it", held,
-                          (self->gPhaseIdle > heldFrom) ? (self->gPhaseIdle - heldFrom) : 0.0,
-                          (self->gPhaseOpen > self->gPhaseProps) ? (self->gPhaseOpen - self->gPhaseProps) : 0.0,
-                          (self->gPhaseOpen > 0.0) ? (gb_now_ms() - self->gPhaseOpen) : 0.0, self->openUnlockedMs);
+                          (self->audio.gPhaseIdle > heldFrom) ? (self->audio.gPhaseIdle - heldFrom) : 0.0,
+                          (self->audio.gPhaseOpen > self->audio.gPhaseProps) ? (self->audio.gPhaseOpen - self->audio.gPhaseProps) : 0.0,
+                          (self->audio.gPhaseOpen > 0.0) ? (capture_bridge_now_ms() - self->audio.gPhaseOpen) : 0.0, self->audio.openUnlockedMs);
     }
 
     // Told OUTSIDE the lock: restartComponent re-enters the plug-in, and a host is entitled to
@@ -954,53 +654,23 @@ static bool gb_resolve_slot(const tDeviceInfo * list, uint32_t count, int slot, 
     return false;
 }
 
-// Apply the smaller setpoint the observed block size allows, then tell the host its latency
-// moved. Worker thread only.
+// Take the setpoint the observed block size asks for, then tell the host its latency moved. Worker thread only.
 static void gb_retune(tGbBridge * self) {
-    pthread_mutex_lock(&self->configLock);
-
-    if (!self->running) {
-        pthread_mutex_unlock(&self->configLock);
-        atomic_store(&self->retuneState, eRetuneSettled);
+    if (!capture_bridge_retune(&self->audio)) {
         return;
     }
-    double      before     = self->setpointFrames;
-
-    self->setpointFrames = gb_minimum_setpoint_for_host(self, self->observedMaxFrames) * GB_AUTO_MARGIN;
-
-    drift_set_setpoint(&self->drift, self->setpointFrames);
-    gb_publish_config_snapshot(self);
     gb_publish_latency_breakdown(self);
 
-    // The ring holds more than the new setpoint wants, so snap it down rather than waiting for
-    // the loop to drain it at a few hundred ppm - which would take minutes.
-    atomic_store(&self->needResync, true);
-
     tGbStatus * status     = gb_status(self->statusSlot);
+    uint32_t    nowLatency = gb_snapshot_latency(self);
 
     if (status != NULL) {
-        atomic_store(&status->setpointFrames, self->setpointFrames);
+        atomic_store(&status->setpointFrames, atomic_load(&self->audio.snapSetpoint));
     }
-    uint32_t    nowLatency = gb_report_latency(self);
-
-    pthread_mutex_unlock(&self->configLock);
-
-    atomic_store(&self->retuneState, eRetuneSettled);
-
-    // Reads both ways now: reclaiming frames when the host uses less than it declared, and
-    // CLAIMING them when it hands over more per callback than either number suggested.
-    synthlib_log_line("retuned %s: host declares %u and takes %u per callback - setpoint %.0f -> %.0f, "
-                      "latency %u -> %u",
-                      (self->setpointFrames > before) ? "UP - the ring was smaller than one callback" : "down",
-                      self->hostMaxFrames, self->observedMaxFrames, before, self->setpointFrames, atomic_load(&self->reportedLatency),
-                      nowLatency);
 
     if (nowLatency != self->reportedLatency) {
+        synthlib_log_line("latency %u -> %u", atomic_load(&self->reportedLatency), nowLatency);
         self->reportedLatency = nowLatency;
-
-        if (status != NULL) {
-            atomic_store(&status->latencySamples, (int)nowLatency);
-        }
         gb_send_latency_changed(self);
     }
 }
@@ -1137,7 +807,7 @@ void gb_sync_offset_to_pair(tGbBridge * self) {
 
     gb_current_midi_name(self, destination, sizeof(destination));
 
-    tMeasured * entry = gb_measured_for(self, gb_audio_key(self), destination, self->openDeviceFrames, true);
+    tMeasured * entry = gb_measured_for(self, gb_audio_key(self), destination, self->audio.openDeviceFrames, true);
 
     if (entry != NULL) {
         // notes §70 - a correction set by hand at a buffer never measured keeps the estimate's share
@@ -1165,15 +835,15 @@ static void gb_publish_latency_breakdown(tGbBridge * self) {
     // FROM THE SNAPSHOT, not the fields. This is called both with configLock held (from the
     // open and from retune) and without it (from the worker's idle publish), so it cannot take
     // the lock and must not read anything the lock protects.
-    double      setpoint = atomic_load(&self->snapSetpoint);
-    double      ratio    = atomic_load(&self->snapRatio);
+    double      setpoint = atomic_load(&self->audio.snapSetpoint);
+    double      ratio    = atomic_load(&self->audio.snapRatio);
 
     if (ratio <= 0.0) {
         ratio = 1.0;
     }
     atomic_store(&status->ringSamples, (int)(setpoint / ratio));
-    atomic_store(&status->deviceSamples, (int)((double)atomic_load(&self->snapDeviceLatency) / ratio));
-    atomic_store(&status->deviceBufferSamples, (int)((double)self->openDeviceFrames / ratio));
+    atomic_store(&status->deviceSamples, (int)((double)atomic_load(&self->audio.snapDeviceLatency) / ratio));
+    atomic_store(&status->deviceBufferSamples, (int)((double)self->audio.openDeviceFrames / ratio));
     atomic_store(&status->filterSamples, (int)(resampler_latency_frames() / ratio));
     atomic_store(&status->measuredSamples, (int)self->hardwareSamples);
     atomic_store(&status->measureCompensated, self->measureCompensated ? 1 : 0);
@@ -1182,159 +852,13 @@ static void gb_publish_latency_breakdown(tGbBridge * self) {
     atomic_store(&status->measuredLow, atomic_load(&self->measureTripLow));
     atomic_store(&status->measuredHigh, atomic_load(&self->measureTripHigh));
     atomic_store(&status->measuredTrips, atomic_load(&self->measureTripsUsed));
-    atomic_store(&status->offsetSamples, (int)((atomic_load(&self->offsetMs) / 1000.0) * atomic_load(&self->snapHostRate)));
+    atomic_store(&status->offsetSamples, (int)((atomic_load(&self->offsetMs) / 1000.0) * atomic_load(&self->audio.snapHostRate)));
     atomic_store(&status->latencySamples, (int)gb_snapshot_latency(self));
-    atomic_store(&status->recommendedFrames, self->recommendedSetpoint);
+    atomic_store(&status->recommendedFrames, self->audio.recommendedSetpoint);
     atomic_store(&status->eventsIn, (int)atomic_load(&self->eventsIn));
     atomic_store(&status->eventsOut, (int)atomic_load(&self->eventsOut));
 }
 
-// Put the conservative floor back after a retune turned out to be too tight.
-static void gb_revert_retune(tGbBridge * self) {
-    pthread_mutex_lock(&self->configLock);
-
-    if (!self->running) {
-        pthread_mutex_unlock(&self->configLock);
-        return;
-    }
-    double      before     = self->setpointFrames;
-
-    self->setpointFrames = gb_minimum_setpoint(self, self->openDeviceFrames) * GB_AUTO_MARGIN;
-
-    drift_set_setpoint(&self->drift, self->setpointFrames);
-    atomic_store(&self->needResync, true);
-
-    tGbStatus * status     = gb_status(self->statusSlot);
-
-    if (status != NULL) {
-        atomic_store(&status->setpointFrames, self->setpointFrames);
-    }
-    uint32_t    nowLatency = gb_report_latency(self);
-
-    pthread_mutex_unlock(&self->configLock);
-
-    synthlib_log_line("retune reverted after an underrun: setpoint %.0f -> %.0f", before, self->setpointFrames);
-
-    if (nowLatency != self->reportedLatency) {
-        self->reportedLatency = nowLatency;
-
-        if (status != NULL) {
-            atomic_store(&status->latencySamples, (int)nowLatency);
-        }
-        gb_send_latency_changed(self);
-    }
-}
-
-// notes §75 - A DEVICE'S RATE AND BUFFER SIZE ARE THE DEVICE'S, shared by every GenBridge in this host
-#define GB_SHARED_DEVICES    (16)
-#define GB_SHARED_HOLDERS    (16)
-
-typedef struct {
-    AudioObjectID id;                           // 0 = a free entry
-    bool          foreign;                      // running for something other than GenBridge at first open
-    uint32_t      originalFrames;               // what to hand back when the last of us closes; 0 = untouched
-    double        originalRate;
-    tGbBridge *   holders[GB_SHARED_HOLDERS];
-    int           holderCount;
-} tGbSharedDevice;
-
-static tGbSharedDevice gShared[GB_SHARED_DEVICES];
-static pthread_mutex_t gSharedLock = PTHREAD_MUTEX_INITIALIZER;
-
-// gSharedLock held.
-static tGbSharedDevice * gb_shared_find(AudioObjectID id, bool add) {
-    tGbSharedDevice * free = NULL;
-
-    for (int i = 0; i < GB_SHARED_DEVICES; i++) {
-        if (gShared[i].id == id) {
-            return &gShared[i];
-        }
-
-        if ((free == NULL) && (gShared[i].id == 0)) {
-            free = &gShared[i];
-        }
-    }
-
-    if (!add || (free == NULL)) {
-        return NULL;
-    }
-    memset(free, 0, sizeof(*free));
-    free->id = id;
-    return free;
-}
-
-// Tell every other GenBridge on this device that its rate or buffer moved, so each reopens on it and its
-// panel shows it. gSharedLock held.
-static void gb_shared_tell_others(tGbSharedDevice * shared, tGbBridge * self, uint32_t frames, double rate) {
-    for (int i = 0; i < shared->holderCount; i++) {
-        tGbBridge * other = shared->holders[i];
-
-        if (other == self) {
-            continue;
-        }
-
-        if (frames > 0) {
-            atomic_store(&other->wantedFrames, (int)frames);
-            atomic_store(&other->shownFrames, (int)frames);
-            gb_send_message(other, "gbFrames", (int)frames);
-        }
-
-        if (rate > 0.0) {
-            atomic_store(&other->wantedRate, rate);
-            gb_send_message(other, "gbRate", (int)rate);
-        }
-        gb_request_device(other);
-    }
-
-    if (shared->holderCount > 1) {
-        synthlib_log_line("shared device: told %d other GenBridge(s) it is now %u frames%s", shared->holderCount - 1,
-                          frames, (rate > 0.0) ? " and a new rate" : "");
-    }
-}
-
-// The close half: the device's settings go back only when the last GenBridge holding it lets go.
-static void gb_shared_release(tGbBridge * self) {
-    if (self->sharedDevice == 0) {
-        return;
-    }
-    pthread_mutex_lock(&gSharedLock);
-
-    tGbSharedDevice * shared = gb_shared_find(self->sharedDevice, false);
-
-    if (shared != NULL) {
-        for (int i = 0; i < shared->holderCount; i++) {
-            if (shared->holders[i] == self) {
-                shared->holders[i] = shared->holders[--shared->holderCount];
-                break;
-            }
-        }
-
-        if (shared->holderCount > 0) {
-            synthlib_log_line("shared device: %d other GenBridge(s) still use it - its settings stay",
-                              shared->holderCount);
-        } else if (shared->id == self->keepSettingsFor) {
-            // notes §46 - about to reopen it; handing the old size back would only be set straight back
-            synthlib_log_line("reopening the same device - leaving its buffer alone rather than restoring "
-                              "%u frames and setting it straight back", shared->originalFrames);
-        } else {
-            if (shared->originalFrames > 0) {
-                device_set_buffer_frames(shared->id, shared->originalFrames);
-            }
-
-            if (shared->originalRate > 0.0) {
-                device_set_sample_rate(shared->id, shared->originalRate);
-            }
-
-            if ((shared->originalFrames > 0) || (shared->originalRate > 0.0)) {
-                synthlib_log_line("restored device settings: %u frames, %.0f Hz", shared->originalFrames,
-                                  shared->originalRate);
-            }
-            memset(shared, 0, sizeof(*shared));
-        }
-    }
-    pthread_mutex_unlock(&gSharedLock);
-    self->sharedDevice = 0;
-}
 
 static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info) {
     tDeviceSettings * settings = gb_ensure_settings(self, info->uid);
@@ -1398,264 +922,16 @@ static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info) {
         settings->captureChannels = wantCount;
         gb_send_message(self, "gbMode", (int)((wantCount > 1) ? 1 : 0));
     }
-    self->captureChannels = wantCount;
 
-    // notes §73 - THE SLOW HALF WITHOUT THE LOCK. Everything from here to the device running reads only
-    // this copy of the settings and the bridge's own capture fields, which process() does not touch while
-    // running is false (it was closed under the lock just before) - so the host's thread, which takes this
-    // lock for getState() and the rest, no longer waits the second and a half Overbridge takes to start.
-    tDeviceSettings   chosenSettings = *settings;
+    tCaptureBridgeSettings device = {settings->frames, settings->rate, settings->targetMs, first, wantCount};
+    float                  trim   = settings->trim;      // *settings may move while the lock is let go
 
-    settings              = &chosenSettings;
-    double            unlockedAt     = gb_now_ms();
-
-    pthread_mutex_unlock(&self->configLock);
-
-    // notes §34
-    device_wait_until_idle(info->id, 120);
-
-    self->gPhaseIdle      = gb_now_ms();
-
-    // notes §75 - only something OUTSIDE GenBridge stops us setting the device; another GenBridge shares it
-    pthread_mutex_lock(&gSharedLock);
-
-    tGbSharedDevice * shared         = gb_shared_find(info->id, true);
-    bool              deviceIsShared;
-    uint32_t          setFrames      = 0;
-    double            setRate        = 0.0;
-
-    if (shared != NULL) {
-        if (shared->holderCount == 0) {
-            shared->foreign = device_is_running_somewhere(info->id);
-        }
-
-        if (shared->holderCount < GB_SHARED_HOLDERS) {
-            shared->holders[shared->holderCount++] = self;
-            self->sharedDevice                     = info->id;
-        }
-        deviceIsShared = shared->foreign;
-    } else {
-        deviceIsShared = device_is_running_somewhere(info->id);     // the record is full: the old rule
+    if (!capture_bridge_open(&self->audio, info, &device)) {
+        return false;
     }
+    atomic_store(&self->trimGain, trim);
 
-    if (deviceIsShared && ((settings->rate > 0.0) || (settings->frames > 0))) {
-        synthlib_log_line("device '%s' is already running for another client - leaving its rate and"
-                          " buffer size alone (asked for %.0f Hz, %u frames). Its buffer is whatever that"
-                          " client set, and the ring and reported latency follow it",
-                          info->name, settings->rate, settings->frames);
-    }
-    {
-        tGbStatus * status = gb_status(self->statusSlot);
-
-        if (status != NULL) {
-            atomic_store(&status->deviceShared, deviceIsShared ? 1 : 0);
-        }
-    }
-
-    self->gPhaseProps = gb_now_ms();
-
-    // Rate before buffer size: changing the nominal rate can reset the buffer size on some
-    // devices, so doing it the other way round silently loses the buffer setting.
-    if (!deviceIsShared && (settings->rate > 0.0)) {
-        // WHAT IT WAS, so the last GenBridge to close it can hand the device back as it was found.
-        // Recorded only when we are actually about to change it - and only the first time, since a
-        // second GenBridge would otherwise record the first one's setting as the original.
-        double was = device_sample_rate(info->id);
-
-        if (was != settings->rate) {
-            if ((shared != NULL) && (shared->originalRate <= 0.0)) {
-                shared->originalRate = was;
-            }
-            device_set_sample_rate_and_wait(info->id, settings->rate);
-            setRate = settings->rate;
-        }
-    }
-
-    if (!deviceIsShared && (settings->frames > 0)) {
-        uint32_t lowest  = 0;
-        uint32_t highest = 0;
-        uint32_t wanted  = settings->frames;
-
-        // CLAMPED TO WHAT THE DEVICE ALLOWS. Asking a USB interface for 16 frames is simply
-        // refused, and a refusal looks exactly like a device that changed its mind on its own -
-        // so ask what it can do and say what happened.
-        if (device_buffer_frame_range(info->id, &lowest, &highest)) {
-            if (wanted < lowest) {
-                synthlib_log_line("device '%s' will not go below %u frames; %u requested",
-                                  info->name, lowest, settings->frames);
-                wanted = lowest;
-            } else if ((highest > 0) && (wanted > highest)) {
-                wanted = highest;
-            }
-        }
-        uint32_t was     = device_buffer_frames(info->id);
-
-        // notes §35
-        if ((was != wanted) && device_set_buffer_frames(info->id, wanted)) {
-            if ((shared != NULL) && (shared->originalFrames == 0)) {
-                shared->originalFrames = was;
-            }
-            setFrames = wanted;
-        }
-    }
-
-    if ((shared != NULL) && ((setFrames > 0) || (setRate > 0.0))) {
-        gb_shared_tell_others(shared, self, setFrames, setRate);
-    }
-    pthread_mutex_unlock(&gSharedLock);
-
-    double   deviceRate   = device_sample_rate(info->id);
-
-    if ((deviceRate <= 0.0) || (self->hostRate <= 0.0)) {
-        goto failed_unlocked;
-    }
-    uint32_t deviceFrames = device_buffer_frames(info->id);
-
-    // notes §36
-    if ((settings->frames > 0) && (deviceFrames != settings->frames)) {
-        uint32_t     canDo   = 0;
-        uint32_t     canDoTo = 0;
-        bool         ranged  = device_buffer_frame_range(info->id, &canDo, &canDoTo);
-
-        // notes §37
-        bool         inRange = ranged && (settings->frames >= canDo)
-                               && ((canDoTo == 0) || (settings->frames <= canDoTo));
-
-        // notes §38
-        const char * culprit = NULL;
-
-        for (uint32_t slot = 0; slot < GB_STATUS_SLOTS; slot++) {
-            tGbStatus * other = gb_status(slot);
-
-            if (  (other == NULL) || (slot == (uint32_t)self->statusSlot)
-               || !atomic_load(&other->active)) {
-                continue;
-            }
-
-            if (strcmp(other->deviceName, info->name) == 0) {
-                culprit = other->deviceName;
-                break;
-            }
-        }
-
-        synthlib_log_line("asked %s for %u frames and it gave %u - %s. Its range is %u..%u. The ring and "
-                          "the reported latency follow the %u, which is why they look large against the "
-                          "setting on the panel",
-                          info->name, settings->frames, deviceFrames,
-                          (culprit != NULL)
-                 ? "ANOTHER GenBridge IN THIS HOST ALREADY HAS THIS DEVICE OPEN, and the buffer "
-                          "belongs to whoever opened it first - set them both the same, or point them "
-                          "at different devices"
-                 : (inRange ? "the size is one it says it supports, so something outside this "
-                    "host already has the device open and the buffer belongs to whoever opened "
-                    "it first"
-                    : "outside what its driver will do"),
-                          ranged ? canDo : 0, ranged ? canDoTo : 0, deviceFrames);
-
-        // notes §71 - a size the device supports, and not held by one of us: it may simply be slow to
-        // change (the Analog Keys takes almost 10 s). Watch for it rather than ask again.
-        if (inRange && (culprit == NULL)) {
-            if (  (self->framesWaitDevice != info->id) || (self->framesWaitFor != settings->frames)
-               || (atomic_load(&self->framesRetryAtMs) <= 0.0)) {
-                self->framesWaitDevice  = info->id;
-                self->framesWaitFor     = settings->frames;
-                self->framesWaitSinceMs = gb_now_ms();
-            }
-            atomic_store(&self->framesRetryAtMs, gb_now_ms() + GB_FRAMES_POLL_MS);
-            synthlib_log_line("watching %s for up to %.0f s to take %u frames", info->name,
-                              GB_FRAMES_WAIT_MS / 1000.0, settings->frames);
-        } else {
-            atomic_store(&self->framesRetryAtMs, 0.0);
-        }
-    } else {
-        atomic_store(&self->framesRetryAtMs, 0.0);
-    }
-    self->nominalRatio        = deviceRate / self->hostRate;
-    self->deviceLatency       = device_latency_frames(info->id, true);
-    self->manualSetpoint      = (settings->targetMs > 0.0);
-    self->setpointFrames      = self->manualSetpoint
-                     ? ((settings->targetMs / 1000.0) * deviceRate)
-                     : 0.0;
-    atomic_store(&self->trimGain, settings->trim);
-
-    // notes §39
-    bool         trustObserved       = (atomic_load(&self->retuneState) != eRetuneWatching) && (self->observedMaxFrames > 0);
-
-    uint32_t     effectiveHostFrames = trustObserved
-                                   ? self->observedMaxFrames
-                                   : ((self->observedMaxFrames > self->hostMaxFrames) ? self->observedMaxFrames
-                                      : self->hostMaxFrames);
-    double       minimum             = gb_minimum_setpoint_for(self, effectiveHostFrames, deviceFrames);
-
-    // notes §40
-    self->recommendedSetpoint = minimum * GB_AUTO_MARGIN;
-
-    if (self->setpointFrames <= 0.0) {
-        self->setpointFrames = self->recommendedSetpoint;           // auto
-    } else if (self->setpointFrames < minimum) {
-        synthlib_log_line("setpoint %.0f is below the %.0f frame floor (recommended %.0f) — honouring it;"
-                          " watch the underrun count", self->setpointFrames, minimum, self->recommendedSetpoint);
-    }
-    synthlib_log_line("open %s rate %.0f frames %u ratio %.6f floor %.0f setpoint %.0f devlat %u"
-                      " -> reported latency %u",
-                      info->name, deviceRate, deviceFrames, self->nominalRatio, minimum, self->setpointFrames,
-                      self->deviceLatency,
-                      (unsigned)((self->setpointFrames + resampler_latency_frames() + (double)self->deviceLatency)
-                                 / self->nominalRatio));
-
-    uint32_t     ringFrames          = (uint32_t)(self->setpointFrames * 8.0)
-                                       + (4 * (deviceFrames + self->hostMaxFrames));
-
-    if (!ring_init(&self->ring, ringFrames, GB_CHANNELS)) {
-        goto failed_unlocked;
-    }
-
-    if (!resampler_init(&self->resampler, GB_CHANNELS, self->nominalRatio, self->hostMaxFrames)) {
-        goto failed_unlocked;
-    }
-    self->pullCapacity        = (uint32_t)((double)self->hostMaxFrames * self->nominalRatio * 1.5) + (4 * RESAMPLER_TAPS);
-    self->pullBuffer          = (float *)calloc((size_t)self->pullCapacity * GB_CHANNELS, sizeof(float));
-    self->interleaved         = (float *)calloc((size_t)self->hostMaxFrames * GB_CHANNELS, sizeof(float));
-    self->widen               = (float *)calloc((size_t)deviceFrames * 4 * GB_CHANNELS, sizeof(float));
-
-    if ((self->pullBuffer == NULL) || (self->interleaved == NULL) || (self->widen == NULL)) {
-        goto failed_unlocked;
-    }
-    tDriftConfig config              = drift_default_config();
-
-    drift_init(&self->drift, &config, deviceRate, self->setpointFrames);
-
-    self->gPhaseOpen          = gb_now_ms();
-
-    if (!device_open(&self->capture, info->id, true, first, self->captureChannels,
-                     deviceFrames * 4, gb_capture_callback, self)) {
-        synthlib_log_line("device_open failed for '%s' (%u ch from %u)", info->name, atomic_load(&self->captureChannels),
-                          first + 1);
-        goto failed_unlocked;
-    }
-
-    if (!device_start(&self->capture)) {
-        goto failed_unlocked;
-    }
-    pthread_mutex_lock(&self->configLock);   // notes §73 - the rest is quick, and is what the host reads
-    self->openUnlockedMs      = gb_now_ms() - unlockedAt;
-
-    // notes §41
-    atomic_store(&self->ring.underflows, 0);
-    atomic_store(&self->ring.overflows, 0);
-    atomic_store(&self->resyncs, 0);
-    self->primed              = false;
-
-    atomic_store(&self->needResync, true);
-    self->running             = true;
-
-    // What is now genuinely in force. The parameter handlers compare against these, so a
-    // re-sent value that changes nothing costs nothing.
-    self->appliedRate         = deviceRate;
-    self->appliedFrames       = deviceFrames;
-    self->appliedChannels     = self->captureChannels;
-    self->appliedFirstChannel = settings->firstChannel;
-    self->openDeviceFrames    = deviceFrames;
+    uint32_t deviceFrames = self->audio.openDeviceFrames;
 
     // Whatever was measured for this device and destination before.
     {
@@ -1687,31 +963,18 @@ static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info) {
         }
     }
 
-    // notes §43
-    self->observedFrames = 0;
-
-    // notes §44
-    atomic_store(&self->retuneState, ((self->observedMaxFrames > 0) || self->manualSetpoint)
-                      ? eRetuneSettled : eRetuneWatching);
-
     tGbStatus * status = gb_status(self->statusSlot);
 
     snprintf(status->deviceName, sizeof(status->deviceName), "%s", info->name);
-    atomic_store(&status->deviceRate, (int)deviceRate);
+    atomic_store(&status->deviceRate, (int)self->audio.openDeviceRate);
     atomic_store(&status->deviceFrames, (int)deviceFrames);
-    atomic_store(&status->setpointFrames, self->setpointFrames);
+    atomic_store(&status->setpointFrames, self->audio.setpointFrames);
+    atomic_store(&status->deviceShared, atomic_load(&self->audio.deviceShared) ? 1 : 0);
     atomic_store(&status->active, true);
 
-    gb_publish_config_snapshot(self);
     gb_publish_latency_breakdown(self);
 
     return true;
-
-failed_unlocked:
-    gb_shared_release(self);                 // notes §75 - a failed open holds nothing
-    pthread_mutex_lock(&self->configLock);   // the caller unlocks it
-    self->openUnlockedMs = gb_now_ms() - unlockedAt;
-    return false;
 }
 
 static void gb_close_capture_locked(tGbBridge * self) {
@@ -1726,56 +989,14 @@ static void gb_close_capture_locked(tGbBridge * self) {
         status->deviceName[0] = '\0';
     }
 
-    if (self->running) {
-        device_close(&self->capture);
-        ring_free(&self->ring);
-        resampler_free(&self->resampler);
-        self->running = false;
-    }
-    // notes §45
-    self->nominalRatio   = 0.0;
-    self->setpointFrames = 0.0;
-    self->deviceLatency  = 0;
-    gb_publish_config_snapshot(self);
-
-    // notes §46, §75
-    gb_shared_release(self);
-
-    // notes §47
-    self->observedFrames = 0;
-    atomic_store(&self->retuneState, (self->observedMaxFrames > 0) ? eRetuneSettled : eRetuneWatching);
-
-    free(self->pullBuffer);
-    free(self->interleaved);
-    free(self->widen);
-    self->pullBuffer     = NULL;
-    self->interleaved    = NULL;
-    self->widen          = NULL;
-}
-
-// notes §48
-static double gb_minimum_setpoint(tGbBridge * self, uint32_t deviceFrames) {
-    return gb_minimum_setpoint_for(self, self->hostMaxFrames, deviceFrames);
-}
-
-// TWO NAMES WHERE C++ HAD ONE OVERLOADED, and the shorter one says which frames it means: the
-// device's own, as they stand. An overload set is a thing a reader has to resolve; two names are
-// not.
-static double gb_minimum_setpoint_for_host(tGbBridge * self, uint32_t hostFrames) {
-    return gb_minimum_setpoint_for(self, hostFrames, self->openDeviceFrames);
-}
-
-static double gb_minimum_setpoint_for(tGbBridge * self, uint32_t hostFrames, uint32_t deviceFrames) {
-    return ((double)hostFrames * self->nominalRatio)
-           + (double)deviceFrames
-           + (2.0 * RESAMPLER_TAPS);
+    capture_bridge_close(&self->audio);
 }
 
 static void gb_close_capture(tGbBridge * self) {
     pthread_mutex_lock(&self->reconfigLock);   // notes §73 - not in the middle of an open's slow half
-    pthread_mutex_lock(&self->configLock);
+    pthread_mutex_lock(&self->audio.configLock);
     gb_close_capture_locked(self);
-    pthread_mutex_unlock(&self->configLock);
+    pthread_mutex_unlock(&self->audio.configLock);
     pthread_mutex_unlock(&self->reconfigLock);
 }
 // notes §49
@@ -1791,24 +1012,17 @@ tGbBridge * gb_bridge_create(bool instrument) {
     // status slot yet, a ratio that is a DIVISOR, and the "nothing chosen" that -1 means.
     self->instrument          = instrument;
     atomic_store(&self->statusSlot, gb_status_claim());
-    atomic_store(&self->snapRatio, 1.0);
-    atomic_store(&self->retuneState, eRetuneSettled);
+    capture_bridge_init(&self->audio, &(tCaptureBridgeHooks){self, gb_audio_wake, gb_audio_moved});
     atomic_store(&self->testNote, GB_MEASURE_NOTE);
-    atomic_store(&self->needResync, true);
     atomic_store(&self->trimGain, 1.0f);
     atomic_store(&self->wantedDevice, -1);
     atomic_store(&self->wantedFirstChannel, -1);
-    atomic_store(&self->captureChannels, GB_CHANNELS);
-    self->blockStartsCycle    = true;
     self->measureState        = eMeasureIdle;
     self->appliedDevice       = -1;
-    self->hostMaxFrames       = 1024;
-    self->nominalRatio        = 1.0;
 
     if (instrument) {
         gb_midi_init();
     }
-    pthread_mutex_init(&self->configLock, NULL);
     pthread_mutex_init(&self->reconfigLock, NULL);
     pthread_mutex_init(&self->wakeMutex, NULL);
     pthread_mutex_init(&self->midiNameLock, NULL);
@@ -1831,7 +1045,7 @@ void gb_bridge_destroy(tGbBridge * self) {
     pthread_cond_destroy(&self->wakeCond);
     pthread_mutex_destroy(&self->wakeMutex);
     pthread_mutex_destroy(&self->midiNameLock);
-    pthread_mutex_destroy(&self->configLock);
+    capture_bridge_free(&self->audio);
     pthread_mutex_destroy(&self->reconfigLock);
 
     free(self);
@@ -1885,18 +1099,9 @@ void gb_bridge_setup_processing(tGbBridge * self, double sampleRate, int32_t max
     // notes §52
     gb_lock_config_from_host(self, "setupProcessing");
 
-    self->hostRate      = sampleRate;
-    atomic_store(&self->eventRate, sampleRate);
+    capture_bridge_setup(&self->audio, sampleRate, (uint32_t)maxBlockFrames);
 
-    // notes §53
-    if ((self->hostMaxFrames != 0) && ((uint32_t)maxBlockFrames != self->hostMaxFrames)) {
-        self->observedMaxFrames = 0;
-        self->observedFrames    = 0;
-        atomic_store(&self->retuneState, eRetuneWatching);
-    }
-    self->hostMaxFrames = (uint32_t)maxBlockFrames;
-
-    pthread_mutex_unlock(&self->configLock);
+    pthread_mutex_unlock(&self->audio.configLock);
 
     if (offline != atomic_load(&self->offlineRender)) {
         synthlib_log_line("host set process mode %s%s", offline ? "OFFLINE" : "realtime",
@@ -1916,7 +1121,7 @@ void gb_bridge_processing_started(tGbBridge * self) {
     // The block timeline starts again with the transport. Carrying it across a stop would only
     // matter for the first block after one - the model is behind real time by then and re-anchors
     // on its own - but starting clean says what is meant.
-    self->nextBlockHostTime = 0;
+    capture_bridge_restart_timeline(&self->audio);
 }
 
 uint32_t gb_bridge_latency(tGbBridge * self) {
@@ -1926,11 +1131,11 @@ uint32_t gb_bridge_latency(tGbBridge * self) {
 
 uint64_t gb_bridge_block_begin(tGbBridge * self, int32_t frames) {
     // notes §55
-    uint64_t blockHostTime = gb_block_host_time(self, frames);
+    uint64_t blockHostTime = capture_bridge_block_begin(&self->audio, frames);
 
     // notes §56
     if (gb_capturing(self)) {
-        gb_observe_burst(self, frames);
+        capture_bridge_observe_burst(&self->audio, frames);
     }
     return blockHostTime;
 }
@@ -1944,7 +1149,7 @@ void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sa
         if (self->instrument) {
             // The point's own offset, exactly as a note gets its own - a controller move
             // inside a block belongs where the host put it.
-            gb_send_controller(self, id, value, gb_host_time_for(self, blockHostTime, sampleOffset));
+            gb_send_controller(self, id, value, capture_bridge_host_time(&self->audio, blockHostTime, sampleOffset));
         }
         return;
     }
@@ -1997,14 +1202,14 @@ void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sa
         atomic_store(&self->offsetMs, GB_OFFSET_MIN_MS + (value * (GB_OFFSET_MAX_MS - GB_OFFSET_MIN_MS)));
 
         // notes §59
-        atomic_store(&self->lastOffsetChangeMs, gb_now_ms());
+        atomic_store(&self->lastOffsetChangeMs, capture_bridge_now_ms());
         atomic_store(&self->offsetDirty, true);
         gb_wake_worker(self);
     } else if (id == kParamExtraLatency) {
         atomic_store(&self->extraLatencyMs, value * GB_EXTRA_LATENCY_MAX_MS);
 
         // as the offset: settle, then tell the host once (notes §59)
-        atomic_store(&self->lastOffsetChangeMs, gb_now_ms());
+        atomic_store(&self->lastOffsetChangeMs, capture_bridge_now_ms());
         atomic_store(&self->offsetDirty, true);
         gb_wake_worker(self);
     } else if (id == kParamRole) {
@@ -2032,7 +1237,7 @@ void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sa
     } else if (id == kParamMode) {
         int wanted = (value < 0.5) ? 1 : 2;
 
-        if ((uint32_t)wanted != self->captureChannels) {
+        if ((uint32_t)wanted != self->audio.captureChannels) {
             atomic_store(&self->wantedChannels, wanted);
             gb_request_device(self);
         }
@@ -2100,7 +1305,7 @@ void gb_bridge_note(tGbBridge * self, tGbNoteKind kind, int16_t channel, int16_t
     atomic_fetch_add(&self->eventsIn, 1);
 
     if (gb_midi_send_at(destination, message, 3,
-                        gb_host_time_for(self, blockHostTime, sampleOffset))) {
+                        capture_bridge_host_time(&self->audio, blockHostTime, sampleOffset))) {
         atomic_fetch_add(&self->eventsOut, 1);
     }
 }
@@ -2157,14 +1362,14 @@ static void gb_render_from_host(tGbBridge * self, float ** out, const float *con
         // an absent one; the panel greys these, and these are the values it greys.
         atomic_store(&status->fillFrames, 0.0);
         atomic_store(&status->actualSamples,
-                     (int)((atomic_load(&self->offsetMs) / 1000.0) * self->hostRate));
+                     (int)((atomic_load(&self->offsetMs) / 1000.0) * self->audio.hostRate));
         atomic_store(&status->measureTripNow, self->measureTrip);
         atomic_store(&status->measurePhase, (int)self->measureState);
 
         // TWO SECONDS, so a genuine gap between notes does not read as a broken routing while a
         // routing that never carries anything says so quickly enough to be useful.
         atomic_store(&status->hostInputPresent,
-                     ((double)self->hostSilentFrames < (self->hostRate * 2.0)) ? 1 : 0);
+                     ((double)self->hostSilentFrames < (self->audio.hostRate * 2.0)) ? 1 : 0);
     }
     gb_publish_status(self, out, frames, 0.0);
 }
@@ -2179,66 +1384,10 @@ void gb_bridge_render(tGbBridge * self, float ** out, const float *const * in, i
         return;
     }
 
-    // notes §66
-    if (pthread_mutex_trylock(&self->configLock) != 0) {
-        gb_silence(out, frames);
+    double fill = 0.0;
+
+    if (!capture_bridge_render(&self->audio, out, frames, atomic_load(&self->trimGain), &fill)) {
         return;
-    }
-
-    if (!self->running) {
-        gb_silence(out, frames);
-        pthread_mutex_unlock(&self->configLock);
-        return;
-    }
-
-    // Same start-up and recovery rule as the command line bridge: hold silence until there is
-    // a setpoint's worth to snap to, then resync so the loop opens with zero error.
-    if (atomic_load(&self->needResync)) {
-        if (ring_fill(&self->ring) < (uint64_t)self->setpointFrames) {
-            gb_silence(out, frames);
-            pthread_mutex_unlock(&self->configLock);
-            return;
-        }
-        ring_resync(&self->ring, (uint32_t)self->setpointFrames);
-        resampler_reset(&self->resampler);
-        drift_reset(&self->drift);
-        atomic_store(&self->needResync, false);
-
-        // The first one is the prime, not a fault. Anything after it means the loop lost the
-        // buffer and had to be rescued, which is exactly what should never happen.
-        if (self->primed) {
-            atomic_fetch_add(&self->resyncs, 1);
-            gb_wake_worker(self);          // which says so in the log - notes §79
-        }
-        self->primed = true;
-    }
-    gb_observe_block(self, frames);
-
-    double   fill       = (double)ring_fill(&self->ring);
-    double   interval   = (double)frames / self->hostRate;
-    double   correction = drift_update(&self->drift, fill, interval);
-    double   ratio      = self->nominalRatio * (1.0 + correction);
-
-    uint32_t needed     = resampler_needed(&self->resampler, (uint32_t)frames, ratio);
-
-    if (needed > self->pullCapacity) {
-        needed = self->pullCapacity;
-    }
-
-    if (needed > 0) {
-        if (!ring_read(&self->ring, self->pullBuffer, needed)) {
-            atomic_store(&self->needResync, true);
-        }
-        resampler_push(&self->resampler, self->pullBuffer, needed);
-    }
-    resampler_process(&self->resampler, self->interleaved, (uint32_t)frames, ratio);
-
-    float    trim       = atomic_load(&self->trimGain);
-
-    for (int32_t i = 0; i < frames; i++) {
-        for (int c = 0; c < GB_CHANNELS; c++) {
-            out[c][i] = self->interleaved[(i * GB_CHANNELS) + c] * trim;
-        }
     }
 
     gb_run_measurement(self, out, frames, blockHostTime, fill);
@@ -2248,24 +1397,24 @@ void gb_bridge_render(tGbBridge * self, float ** out, const float *const * in, i
 
         if (status != NULL) {
             // notes §67
-            double actual   = gb_latency_frames_measured(self, fill, self->blockActualHostTime)
-                              + (double)self->burstBefore;
+            double actual   = capture_bridge_latency_measured(&self->audio, fill, self->audio.blockActualHostTime)
+                              + (double)self->audio.burstBefore;
 
             if (self->instrument) {
-                actual += (atomic_load(&self->offsetMs) / 1000.0) * self->hostRate;
+                actual += (atomic_load(&self->offsetMs) / 1000.0) * self->audio.hostRate;
             }
             atomic_store(&status->actualSamples, (int)actual);
 
             // THE SAME NUMBER THE HOST WILL BE TOLD, averaged. Seeded rather than eased in from
             // zero: a fresh device would otherwise report a latency climbing out of nothing for
             // its first second, and every step of that is a compensation pass.
-            double instant  = actual - ((atomic_load(&self->offsetMs) / 1000.0) * self->hostRate);
+            double instant  = actual - ((atomic_load(&self->offsetMs) / 1000.0) * self->audio.hostRate);
             double prior    = atomic_load(&self->pipelineAvg);
 
             // notes §68
-            double estimate = gb_latency_frames_for_fill(self, self->setpointFrames);
-            double allow    = (double)((self->observedMaxFrames > 0) ? self->observedMaxFrames : self->hostMaxFrames)
-                              + ((double)self->openDeviceFrames / ((self->nominalRatio > 0.0) ? self->nominalRatio : 1.0));
+            double estimate = capture_bridge_latency_for_fill(&self->audio, self->audio.setpointFrames);
+            double allow    = (double)((self->audio.observedMaxFrames > 0) ? self->audio.observedMaxFrames : self->audio.hostMaxFrames)
+                              + ((double)self->audio.openDeviceFrames / ((self->audio.nominalRatio > 0.0) ? self->audio.nominalRatio : 1.0));
 
             if (instant > (estimate + allow)) {
                 instant = estimate + allow;
@@ -2283,7 +1432,6 @@ void gb_bridge_render(tGbBridge * self, float ** out, const float *const * in, i
     }
     gb_publish_status(self, out, frames, fill);
 
-    pthread_mutex_unlock(&self->configLock);
-
-    return;
+    capture_bridge_render_done(&self->audio);
 }
+

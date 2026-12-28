@@ -89,7 +89,7 @@ tDeviceSettings * gb_ensure_settings(tGbBridge * self, const char * uid) {
 
 // notes §3
 static void gb_capture_live_settings(tGbBridge * self) {
-    if ((self->deviceSelector[0] == '\0') || !self->running) {
+    if ((self->deviceSelector[0] == '\0') || !self->audio.running) {
         return;
     }
 
@@ -98,8 +98,8 @@ static void gb_capture_live_settings(tGbBridge * self) {
     entry->trim = atomic_load(&self->trimGain);
 
     // notes §4
-    if (self->running && (entry->targetMs > 0.0)) {
-        entry->targetMs = (self->setpointFrames / (self->nominalRatio * self->hostRate)) * 1000.0;
+    if (self->audio.running && (entry->targetMs > 0.0)) {
+        entry->targetMs = (self->audio.setpointFrames / (self->audio.nominalRatio * self->audio.hostRate)) * 1000.0;
     }
 }
 
@@ -227,7 +227,7 @@ bool gb_parse_state(tGbBridge * self, const char * blob, size_t length) {
             unsigned frames = (unsigned)strtoul(scratch, NULL, 10);
 
             if ((frames > 0) && (frames <= (GB_MAX_BLOCK_FRAMES))) {
-                self->observedMaxFrames = frames;
+                self->audio.observedMaxFrames = frames;
             }
         } else if (line_key(&line, "extra=", &value, &valueLen)) {
             copy_field(scratch, sizeof(scratch), value, valueLen);
@@ -460,8 +460,8 @@ const char * gb_bridge_state(tGbBridge * self, size_t * length) {
     }
 
     // notes §14
-    if (self->observedMaxFrames > 0) {
-        text_add(self, "callback=%u\n", self->observedMaxFrames);
+    if (self->audio.observedMaxFrames > 0) {
+        text_add(self, "callback=%u\n", self->audio.observedMaxFrames);
     }
 
     // A NEW KEY, not a version bump: the format skips what it does not recognise, so an older build
@@ -518,7 +518,7 @@ const char * gb_bridge_state(tGbBridge * self, size_t * length) {
     }
     // Released before the caller writes: the bytes belong to the bridge now, and the wrapper's
     // write() calls back into the host - which must never happen with this lock held.
-    pthread_mutex_unlock(&self->configLock);
+    pthread_mutex_unlock(&self->audio.configLock);
 
     if (length != NULL) {
         *length = self->stateLength;
@@ -532,9 +532,9 @@ bool gb_bridge_set_state(tGbBridge * self, const char * blob, size_t length) {
     gb_lock_config_from_host(self, "setState");
 
     bool ok      = gb_parse_state(self, blob, length);
-    bool wasOpen = atomic_load(&self->running);
+    bool wasOpen = atomic_load(&self->audio.running);
 
-    pthread_mutex_unlock(&self->configLock);
+    pthread_mutex_unlock(&self->audio.configLock);
 
     // notes §20
     if (ok && wasOpen) {
