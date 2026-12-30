@@ -601,6 +601,10 @@ would buy nothing audible.
   `ProcessContext::projectTimeSamples`, and play that back during an offline render instead of
   reading the live ring. Needs that timeline behaviour proving in an offline pass first.
 
+## Support
+
+If this is useful to you, you can [buy me a coffee](https://www.buymeacoffee.com/chrispurusha).
+
 ## Licence
 
 GPLv3, matching the sibling projects and SynthLib.
