@@ -53,3 +53,8 @@ Input trim above Output trim, the same bar and readout for both, each snapping t
 the bar, the Rate row and the Helix Native row grew the canvas from 540 to 650: with both warning lines showing
 (Helix would not load; a device in use elsewhere) the last ends about 9 points above the bottom.
 
+## 9. Tooltips (2027-01-01)
+
+`gmHelp.h` has the words, by section and label, and `tip()` says them for each thing as it is drawn. The figures say what a good one
+looks like. A rectangle is a fixed width, as one that moves with its text restarts the wait. The switch is in the application's
+menu (`gmApp.m`), and on the `?` key. None while Display is off, as nothing is drawn then.

@@ -23,8 +23,10 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "gmDraw.h"
+#include "gmHelp.h"
 
 #include "contextMenu.h"
 #include "device.h"
@@ -34,6 +36,7 @@
 #include "synthlibHost.h"
 #include "synthlibTypes.h"
 #include "utilsGraphics.h"
+#include "tooltip.h"
 #include "gmInsert.h"
 #include "trim.h"        // the trim's law, shared with the plug-in
 
@@ -278,6 +281,29 @@ static void text(double x, double y, double h, tRgb colour, const char * s) {
     render_text(mainArea, (tRectangle){{x, y}, {0.0, h}}, s);
 }
 
+// gmHelp.h's words for one thing drawn, with its name over them
+static void tip(tRectangle area, const char * section, const char * name) {
+    char         line[420];
+    const char * help = tooltip_wanted(area) ? synthlib_help_find(kGmHelp, sizeof(kGmHelp) / sizeof(kGmHelp[0]), NULL, section, name) : NULL;
+
+    if (help != NULL) {
+        snprintf(line, sizeof(line), "%s\n%s", name, help);
+        tooltip_at(area, line);
+    }
+}
+
+static void tip_row(double y, double h, const char * section, const char * name) {
+    tip((tRectangle){{LABEL_X, y}, {VALUE_RIGHT - LABEL_X, h}}, section, name);
+}
+
+static double seconds_now(void) {
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+
+    return (double)ts.tv_sec + ((double)ts.tv_nsec * 1e-9);
+}
+
 static void draw_trim(double y, const char * name, double gain) {
     char       buffer[32];
     tRectangle track = trim_track_at(y);
@@ -289,6 +315,7 @@ static void draw_trim(double y, const char * name, double gain) {
     render_rectangle(mainArea, (tRectangle){track.coord, {track.size.w * trim_normalized(gain), track.size.h}});
     trim_text(trim_normalized(gain), buffer, sizeof(buffer));
     text(track.coord.x + track.size.w + 8.0, y + 1.0, 11.0, (tRgb){0.72, 0.72, 0.74}, buffer);
+    tip_row(y - 4.0, 22.0, "ROW", name);
 }
 
 // notes §6 - a click on a trim's bar, snapping to unity near 0 dB so it is easy to get back to
@@ -312,6 +339,7 @@ static void row(tRow which, const char * label, const char * value) {
     set_rgb_colour((tRgb){0.16, 0.16, 0.18});
     render_rectangle(mainArea, box);
     text(box.coord.x + 8.0, box.coord.y + 5.0, TEXT_H, VALUE_GREY, value);
+    tip_row(box.coord.y, box.size.h, (which < eRowOutDevice) ? "INPUT" : "OUTPUT", label);
 }
 
 static void meter(double y, float peak) {
@@ -335,6 +363,7 @@ static void meter(double y, float peak) {
 static void stat(double x, double y, const char * name, const char * value) {
     text(x, y, 11.0, CAPTION_GREY, name);
     text(x + 62.0, y, 11.0, (tRgb){0.78, 0.78, 0.80}, value);
+    tip((tRectangle){{x, y - 2.0}, {(strcmp(name, "latency") == 0) ? (VALUE_RIGHT - x) : 230.0, 16.0}}, "FIGURE", name);
 }
 
 void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, int pixelWidth, int pixelHeight) {
@@ -348,6 +377,8 @@ void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, i
     set_render_width(pixelWidth);
     set_render_height(pixelHeight);
     gGlobalGuiScale = (double)pixelWidth / GM_CANVAS_W;
+    // the only window that is drawn here, so the pointer is over it while inside the canvas
+    tooltip_begin(hit((tRectangle){{0.0, 0.0}, {GM_CANVAS_W, GM_CANVAS_H}}, gMouse.x, gMouse.y), gMouse, seconds_now());
     render_backend_clear((tRgb)RGB_BACKGROUND_GREY);
 
     if (!gFontReady) {
@@ -366,13 +397,16 @@ void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, i
     draw_button(mainArea, run_button(), running ? "Stop" : "Start",
                 running ? (tRgb){0.55, 0.30, 0.28}
                                                      : (tRgb){0.30, 0.50, 0.36});
+    tip(draw_button_bounds(run_button()), "BUTTON", "Start and Stop");
 
     if (gm_insert_is_open()) {
         draw_button(mainArea, insert_button(), "Edit Plug-in", (tRgb){0.42, 0.36, 0.55});
+        tip(draw_button_bounds(insert_button()), "BUTTON", "Edit Plug-in");
     }
     draw_button(mainArea, display_button(), displayPaused ? "Display" : "Display",
                 displayPaused ? (tRgb){0.26, 0.26, 0.29}
                                                            : (tRgb){0.30, 0.42, 0.55});
+    tip(draw_button_bounds(display_button()), "BUTTON", "Display");
 
     tRgb                statusColour = (status.state == eGmRunning) ? GREEN
                         : (((status.state == eGmWaiting) || (status.state == eGmFailed)) ? AMBER
@@ -431,9 +465,11 @@ void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, i
     text(LABEL_X, meter_y(), TEXT_H, (tRgb){0.72, 0.72, 0.74}, "In");
     meter(meter_y(), status.inPeak[0]);
     meter(meter_y() + 12.0, status.inPeak[1]);
+    tip_row(meter_y(), 21.0, "ROW", "In");
     text(LABEL_X, meter_y() + 30.0, TEXT_H, (tRgb){0.72, 0.72, 0.74}, "Out");
     meter(meter_y() + 30.0, status.outPeak[0]);
     meter(meter_y() + 42.0, status.outPeak[1]);
+    tip_row(meter_y() + 30.0, 21.0, "ROW", "Out");
 
     // ---- figures ----
     double y = stats_y();
@@ -480,6 +516,10 @@ void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, i
 
     if (gNotice[0] != '\0') {
         text(LABEL_X, stats_y() + ((status.state == eGmRunning) ? 98.0 : 22.0), 11.0, AMBER, gNotice);
+    }
+
+    if (!gContextMenu.active) {
+        tooltip_draw(GM_CANVAS_W, GM_CANVAS_H, 0.0);
     }
     update_context_menu_hover();
     render_context_menu();
@@ -554,6 +594,8 @@ static tGmEdit apply_choice(tGmConfig * config, tRow which, int choice) {
 
 tGmEdit gm_draw_click(tGmConfig * config, bool running, double x, double y) {
     (void)running;
+    tooltip_pressed(true);     // a press hides the tip until the pointer moves off; no release is told of
+    tooltip_pressed(false);
 
     // the open menu gets first refusal - a click while it is open either picks or dismisses
     if (gContextMenu.active) {

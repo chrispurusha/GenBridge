@@ -31,6 +31,9 @@
 #include "gmInsert.h"
 #include "gmSettings.h"
 #include "synthlibPanelView.h"
+#include "inputState.h"
+#include "prefs.h"
+#include "tooltip.h"
 
 #ifndef GM_VERSION_STRING
 #define GM_VERSION_STRING    "dev"
@@ -295,6 +298,22 @@ static bool panel_click(void * user, double x, double y) {
     }
 }
 
+static void turn_tooltips(void) {
+    tooltip_turn(!tooltip_on());
+    prefs_set_int("tooltips", tooltip_on() ? 1 : 0);
+}
+
+static bool panel_key(void * user, int glfwKey, unsigned int codepoint, bool isRepeat) {
+    (void)user;
+    (void)glfwKey;
+
+    if (isRepeat || cmd_modifier_held() || ctrl_modifier_held() || gm_draw_menu_active() || !tooltip_key(codepoint)) {
+        return false;
+    }
+    prefs_set_int("tooltips", tooltip_on() ? 1 : 0);
+    return true;
+}
+
 static const tSynthLibPanel gPanel = {
     .canvasWidth = GM_CANVAS_W,
     .init        = gm_draw_init,
@@ -302,6 +321,7 @@ static const tSynthLibPanel gPanel = {
     .frame       = panel_frame,
     .click       = panel_click,
     .pointer     = gm_draw_set_mouse,
+    .key         = panel_key,
     .menuActive  = gm_draw_menu_active,
     .paused      = panel_paused,
 };
@@ -318,9 +338,23 @@ static const tSynthLibPanel gPanel = {
     synthlib_update_check_now();
 }
 
+- (void)toggleTooltips:(id)sender {
+    (void)sender;
+    turn_tooltips();
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action == @selector(toggleTooltips:)) {
+        item.state = tooltip_on() ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    return YES;
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
     gm_settings_load(&gConfig, &gRunning);
+    prefs_init("GenBridge Monitor");
+    tooltip_turn(prefs_get_int("tooltips", 1) != 0);
     gm_insert_on_close(close_insert_editor);
     gPluginMenu = [[GmPluginMenu alloc] init];
 
@@ -387,6 +421,8 @@ static void build_menu(void) {
     [bar addItem:appItem];
     [appMenu addItemWithTitle:@"Check for Updates..." action:@selector(checkForUpdates:) keyEquivalent:@""];
     [appMenu addItemWithTitle:about action:nil keyEquivalent:@""];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+    [appMenu addItemWithTitle:@"Tooltips (?)" action:@selector(toggleTooltips:) keyEquivalent:@""];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"Hide GenBridge Monitor" action:@selector(hide:) keyEquivalent:@"h"];
     [appMenu addItem:[NSMenuItem separatorItem]];

@@ -909,7 +909,7 @@ static void gb_sync_instrument(void * user) {
 }
 
 static void gb_panel_frame(void * user, int pixelWidth, int pixelHeight) {
-    (void)user;
+    gb_draw_set_pointed((user != NULL) && (synthlib_panel_view_pointed_at() == user));
     synthlib_update_tick("GenBridge", "chrispurusha/GenBridge", GB_VERSION_STRING, SYNTHLIB_IS_RELEASE_BUILD, __DATE__ " " __TIME__);
     gb_draw_frame(pixelWidth, pixelHeight);
 }
@@ -931,6 +931,7 @@ static const tSynthLibPanel gPanelEffect     = {
     .frame       = gb_panel_frame,
     .click       = gb_panel_click,
     .pointer     = gb_draw_set_mouse,
+    .key         = gb_draw_key,
     .menuActive  = gb_draw_menu_active,
 };
 
@@ -941,6 +942,7 @@ static const tSynthLibPanel gPanelInstrument = {
     .frame       = gb_panel_frame,
     .click       = gb_panel_click,
     .pointer     = gb_draw_set_mouse,
+    .key         = gb_draw_key,
     .menuActive  = gb_draw_menu_active,
 };
 
@@ -954,6 +956,7 @@ static void * gb_create_view(const tSynthLibPluginDesc * desc, void * inst, doub
 // project remembers its own on top of this. CFPreferences because it is the one store a plug-in can
 // write from inside any host, sandboxed or not.
 #if defined (__linux__)
+
 static long gb_editor_width_load(void) {
     prefs_init("GenBridge");
     return prefs_get_int("editorWidth", 0);

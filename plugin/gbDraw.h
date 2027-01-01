@@ -36,9 +36,9 @@ extern "C" {
 // their look without the change being visible in all of them.
 
 // notes §1
-#define GB_CANVAS_W    (520.0)
-#define GB_MENU_BAR_H  (20.0)     // the in-window menu bar, as the AllAlike plug-ins have
-#define GB_CANVAS_H    (612.0)
+#define GB_CANVAS_W      (520.0)
+#define GB_MENU_BAR_H    (20.0)   // the in-window menu bar, as the AllAlike plug-ins have
+#define GB_CANVAS_H      (612.0)
 
 // A click landed on a control that the HOST must be told about, because these are VST3 parameters
 // and changing one behind the host's back would leave its automation and its saved state wrong.
@@ -67,13 +67,13 @@ typedef struct {
 } tGbEditRequest;
 
 // notes §2
-int    gb_device_slot(double normalized);           // normalised -> slot index
-double gb_device_normalized(int slot);              // slot index -> normalised
-int    gb_input_device_count(void);                 // how many slots point at something real
-int    gb_input_device_channels(int index);        // input channels on that slot; 0 = not known
-void   gb_input_device_name(int slot, char * out, unsigned long len);
-int    gb_slot_for_uid(const char * uid);           // -1 when the device is not present
-void   gb_device_list_invalidate(void);             // after a change, so the next read is fresh
+int gb_device_slot(double normalized);             // normalised -> slot index
+double gb_device_normalized(int slot);             // slot index -> normalised
+int gb_input_device_count(void);                   // how many slots point at something real
+int gb_input_device_channels(int index);           // input channels on that slot; 0 = not known
+void gb_input_device_name(int slot, char * out, unsigned long len);
+int gb_slot_for_uid(const char * uid);             // -1 when the device is not present
+void gb_device_list_invalidate(void);              // after a change, so the next read is fresh
 
 void gb_draw_init(void);
 void gb_draw_set_status_slot(int slot);
@@ -87,14 +87,14 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request);
 // Where the pointer is, in canvas coordinates. Fed by the view on every move so an open drop-down
 // can highlight the item under it; harmless to call when no menu is open.
 void gb_draw_set_mouse(double x, double y);
+bool gb_draw_key(void * user, int glfwKey, unsigned int codepoint, bool isRepeat); // ? turns the tooltips on and off
+void gb_draw_set_pointed(bool pointed);                                            // before each frame: the pointer is over this editor
 
 // Is a drop-down open? The view uses it to decide whether a plain mouse move needs a repaint.
 bool gb_draw_menu_active(void);
 
 // Current parameter values, so the editor draws what the host believes rather than its own idea.
-void gb_draw_set_values(double device, double rate, double frames, double trim,
-                        double mode, double firstChannel, double midiDest, double offset,
-                        double midiChannel, double testNote, double source);
+void gb_draw_set_values(double device, double rate, double frames, double trim, double mode, double firstChannel, double midiDest, double offset, double midiChannel, double testNote, double source);
 
 // The Extra Latency row and the Align role's report - gbAlign notes §1.
 typedef struct {

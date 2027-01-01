@@ -42,6 +42,10 @@
 #include "menuBar.h"
 #include "alertDialog.h"
 #include "synthlibUpdate.h"
+#include "inputState.h"
+#include "prefs.h"
+#include "tooltip.h"
+#include "gbHelp.h"
 #include "synthlibVersion.h"
 #include "synthlibTypes.h"
 
@@ -66,12 +70,14 @@
 // which is why both read them from here rather than each keeping a copy.
 // The stepper lists are defined in gbParams.c, beside the parameter table that scales them.
 
-static bool      gFontReady  = false;
+static bool   gFontReady = false;
 
 // notes §2
 #define GB_MENU_BG    ((tRgb){0.22, 0.22, 0.24})
 
-static tCoord    gMouse      = {0.0, 0.0};
+static tCoord gMouse     = {0.0, 0.0};
+
+static bool   gPointed   = false;       // the pointer is over this editor, not another
 
 static void gb_mouse_coord(tCoord * coord) {
     if (coord != NULL) {
@@ -82,6 +88,10 @@ static void gb_mouse_coord(tCoord * coord) {
 void gb_draw_set_mouse(double x, double y) {
     gMouse.x = x;
     gMouse.y = y;
+}
+
+void gb_draw_set_pointed(bool pointed) {
+    gPointed = pointed;
 }
 
 bool gb_draw_menu_active(void) {
@@ -602,12 +612,38 @@ static void action_about(int index) {
     show_alert("About", synthlib_about_text("GenBridge"));
 }
 
-static void open_help_menu(tCoord anchor) {
-    static tMenuItem items[3];
+static void action_tooltips(int index) {
+    (void)index;
+    tooltip_turn(!tooltip_on());
+    prefs_set_int("tooltips", tooltip_on() ? 1 : 0);
+}
 
-    items[0] = (tMenuItem){"Check for Updates...", (tRgb)RGB_GREY_3, action_check_for_updates, 0, NULL, 0, 0.0, NULL};
-    items[1] = (tMenuItem){"About GenBridge...", (tRgb)RGB_GREY_3, action_about, 0, NULL, 0, 0.0, NULL};
-    items[2] = (tMenuItem){NULL, (tRgb)RGB_BLACK, NULL, 0, NULL, 0, 0.0, NULL};
+bool gb_draw_key(void * user, int glfwKey, unsigned int codepoint, bool isRepeat) {
+    (void)user;
+    (void)glfwKey;
+
+    if (isRepeat || cmd_modifier_held() || ctrl_modifier_held() || gContextMenu.active || alert_dialog_active() || !tooltip_key(codepoint)) {
+        return false;
+    }
+    prefs_set_int("tooltips", tooltip_on() ? 1 : 0);
+    return true;
+}
+
+static void open_help_menu(tCoord anchor) {
+    static tMenuItem items[4];
+
+    items[0] = (tMenuItem){
+        tooltip_menu_label(), (tRgb)RGB_GREY_3, action_tooltips, 0, NULL, 0, 0.0, NULL
+    };
+    items[1] = (tMenuItem){
+        "Check for Updates...", (tRgb)RGB_GREY_3, action_check_for_updates, 0, NULL, 0, 0.0, NULL
+    };
+    items[2] = (tMenuItem){
+        "About GenBridge...", (tRgb)RGB_GREY_3, action_about, 0, NULL, 0, 0.0, NULL
+    };
+    items[3] = (tMenuItem){
+        NULL, (tRgb)RGB_BLACK, NULL, 0, NULL, 0, 0.0, NULL
+    };
     open_context_menu(anchor, items, 0, 0.0);
 }
 
@@ -617,10 +653,17 @@ static const tMenuBarItem gMenuBar[] = {
 };
 
 static tRectangle menu_bar_rect(void) {
-    return (tRectangle){{0.0, 0.0}, {GB_CANVAS_W, GB_MENU_BAR_H}};
+    return (tRectangle){{
+                            0.0, 0.0
+                        }, {
+                            GB_CANVAS_W, GB_MENU_BAR_H
+                        }
+    };
 }
 
 void gb_draw_init(void) {
+    prefs_init("GenBridge");
+    tooltip_turn(prefs_get_int("tooltips", 1) != 0);
     render_backend_init();
 
     // The renderer is TOLD what the colours mean rather than including an application's defs.h.
@@ -639,6 +682,25 @@ void gb_draw_init(void) {
     synthlib_host_init((tSynthLibHost){.mouseCoord = gb_mouse_coord, .pointerCaptured = NULL});
 
     gFontReady = preload_glyph_textures(FONT_PATH, FONT_PRELOAD_SIZE);
+}
+
+// gbHelp.h's words for one thing drawn, with its name over them
+static void tip(tRectangle area, const char * section, const char * name) {
+    char         text[420];
+    const char * help = tooltip_wanted(area) ? synthlib_help_find(kGbHelp, sizeof(kGbHelp) / sizeof(kGbHelp[0]), NULL, section, name) : NULL;
+
+    if (help != NULL) {
+        snprintf(text, sizeof(text), "%s\n%s", name, help);
+        tooltip_at(area, text);
+    }
+}
+
+static void tip_row(double y, double h, const char * name) {
+    tip((tRectangle){{20.0, y}, {GB_CANVAS_W - 50.0, h}}, "ROW", name);
+}
+
+static void tip_arrows(tRectangle first, tRectangle last, const char * name) {
+    tip((tRectangle){first.coord, {(last.coord.x + last.size.w) - first.coord.x, first.size.h}}, "BUTTON", name);
 }
 
 static void label(double x, double y, const char * text) {
@@ -677,6 +739,7 @@ static void stepper_row(tGbRow which, const char * labelText, const char * value
         draw_button(mainArea, row_next(row), ">", (tRgb){0.30, 0.30, 0.33});
     }
     value_box(row, valueText, live);
+    tip_row(row_y(row), ROW_H - 6.0, labelText);
 }
 
 // notes §14
@@ -691,6 +754,11 @@ static void stat(double x, double y, const char * name, const char * value) {
 
     set_rgb_colour((tRgb){0.70, 0.70, 0.73});
     render_text(mainArea, (tRectangle){{x + STAT_VALUE_DX, y}, {0.0, 11.0}}, value);
+
+    // Two columns where the value has two parts. Never by how wide the value is: a place that changes starts the wait again
+    bool wide = (strcmp(name, "device") == 0) || (strcmp(name, "measured") == 0) || (strcmp(name, "in use") == 0);
+
+    tip((tRectangle){{x, y - 2.0}, {wide ? 240.0 : 120.0, 15.0}}, "FIGURE", name);
 }
 
 static void meter(double x, double y, double w, float peak) {
@@ -805,6 +873,8 @@ static void draw_effect_latency_row(char * buffer, unsigned long len) {
         render_text(mainArea, (tRectangle){{textX, extra_y() + 5.0}, {0.0, 11.0}}, buffer);
         set_rgb_colour((tRgb)GB_CAPTION_GREY);
         render_text(mainArea, (tRectangle){{textX, extra_y() + 21.0}, {0.0, 11.0}}, line2);
+        tip_row(extra_y(), 34.0, "Align");
+        tip(realign_bounds(), "BUTTON", REALIGN_LABEL);
         return;
     }
     static const char *const kArrow[4] = {"<<", "<", ">", ">>"};
@@ -838,6 +908,15 @@ static void draw_effect_latency_row(char * buffer, unsigned long len) {
         snprintf(buffer, len, "%s", "for Live's delay compensation");
     }
     render_text(mainArea, (tRectangle){{270.0, extra_y() + 6.0}, {0.0, 11.0}}, buffer);
+    tip_row(extra_y(), 20.0, "Extra");
+    tip_arrows(extra_arrow(0), extra_arrow(3), "Extra latency");
+}
+
+// Under the popups, and not at all while one is open
+static void draw_tip(void) {
+    if (!gContextMenu.active && !alert_dialog_active()) {
+        tooltip_draw(GB_CANVAS_W, GB_CANVAS_H, 0.0);
+    }
 }
 
 void gb_draw_frame(int pixelWidth, int pixelHeight) {
@@ -855,6 +934,7 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
     // window - the whole layout simply scales. G2Alike maps onto a 1280 unit canvas because that is
     // the width its patch area was designed at; this panel has its own, much smaller, one.
     gGlobalGuiScale = (double)pixelWidth / GB_CANVAS_W;
+    tooltip_begin(gPointed, gMouse, monotonic_seconds());
 
     render_backend_clear((tRgb)RGB_BACKGROUND_GREY);
 
@@ -1063,6 +1143,10 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
                                  {0.0, 11.0}
                     }, buffer);
 
+        tip_row(measure_y(), BUTTON_H + 4.0, "Latency");
+        tip(measure_bounds(), "BUTTON", MEASURE_LABEL);
+        tip_arrows(note_arrow(0), note_arrow(3), "Test note");
+
         // notes §21
         label(20.0, offset_y() + 4.0, "In use");
 
@@ -1117,6 +1201,8 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
             snprintf(buffer, sizeof(buffer), "%s", "no correction - measure, or set by ear");
         }
         render_text(mainArea, (tRectangle){{270.0, offset_y() + 6.0}, {0.0, 11.0}}, buffer);
+        tip_row(offset_y(), 20.0, "In use");
+        tip_arrows(offset_arrow(0), offset_arrow(3), "Correction");
     }
 
     if (!gInstrument) {
@@ -1135,6 +1221,7 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
     trim_text(gTrim, buffer, sizeof(buffer));
     set_rgb_colour((tRgb){0.72, 0.72, 0.74});
     render_text(mainArea, (tRectangle){{track.coord.x + track.size.w + 6.0, trim_y() + 2.0}, {0.0, 11.0}}, buffer);
+    tip_row(trim_y(), 16.0, "Trim");
 
     // ---- meters ----
     label(20.0, level_y() + 2.0, "Level");
@@ -1142,9 +1229,11 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
           (status != NULL) ? atomic_load(&status->peakLeft) : 0.0f);
     meter(LABEL_W, level_y() + 14.0, GB_CANVAS_W - LABEL_W - RIGHT_GUTTER,
           (status != NULL) ? atomic_load(&status->peakRight) : 0.0f);
+    tip_row(level_y(), 24.0, "Level");
 
     // An aligning instance runs no bridge, so its figures would describe nothing
     if (!gInstrument && gAlign.aligning) {
+        draw_tip();
         render_menu_bar(gMenuBar, menu_bar_rect());
         update_menu_bar_hover(gMenuBar, menu_bar_rect());
         update_context_menu_hover();
@@ -1212,6 +1301,7 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
 
     snprintf(buffer, sizeof(buffer), "%.1f ms", (double)total / perMs);
     render_text(mainArea, (tRectangle){{kCol[1] + STAT_VALUE_DX, y}, {0.0, 12.0}}, buffer);
+    tip((tRectangle){{kCol[0], y - 2.0}, {250.0, 16.0}}, "FIGURE", "reported");
 
     y += 20.0;
 
@@ -1250,6 +1340,7 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
     }
     // LAST, so it draws over everything - and the hover update goes here rather than in the click
     // path because the highlight has to follow the pointer while no button is down.
+    draw_tip();
     render_menu_bar(gMenuBar, menu_bar_rect());
     update_menu_bar_hover(gMenuBar, menu_bar_rect());
     update_context_menu_hover();
@@ -1291,6 +1382,8 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
     };
 
     request->which = eGbEditNone;
+    tooltip_pressed(true);     // a press hides the tip until the pointer moves off; no release is told of
+    tooltip_pressed(false);
 
     // A dialog is modal: every click is its own while it is up
     if (alert_dialog_active()) {
@@ -1359,6 +1452,7 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
         }
         return false;
     }
+
     if (handle_menu_bar_click(gMenuBar, menu_bar_rect(), (tCoord){x, y})) {
         return false;
     }

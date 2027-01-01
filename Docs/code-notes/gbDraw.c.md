@@ -322,3 +322,9 @@ Shown as total (buffer + driver) - "180 (32+148)" for a Kronos at 32 frames - be
 Buffer of 32 read as the buffer being wrong (CT). The driver part is the device's latency and safety offset
 (and any stream latency), which do not move with the buffer; Overbridge reports none, so the Analog Keys shows
 the buffer alone. "filter" moved to the fourth column to give it room.
+
+## 31. Tooltips (2027-01-01)
+
+`gbHelp.h` has the words, by section and label, and `tip()` says them for each thing as it is drawn. The figures say what a good one
+looks like. A rectangle is a fixed width, as one that moves with its text restarts the wait. A click sends it away at once, as no
+release is told of. Help > Tooltips or the `?` key turns them off; kept in the prefs as `tooltips`.
