@@ -1,44 +1,32 @@
 #!/bin/zsh
 #
-# do-clock - builds "GenBridge Clock", a sound device with no hardware for a DAW to run from (clock/, Docs/playing-out.md), universal and
-# ad-hoc signed, and tries it without installing it.
+# do-clock - builds "GenBridge Clock", a sound device with no hardware for a DAW to run from (clock/, Docs/playing-out.md), universal
+# and ad-hoc signed, and tries it without installing it.
 #
-#   ./do-clock             build into build/ and run its checks
+#   ./do-clock             build into build/GenBridge Clock/ and run its checks
 #   ./do-clock install     and install it. Asks for your password, and STOPS ALL SOUND on this Mac for a few seconds
 #   ./do-clock remove      take it out again. The same applies
 #
-# Not part of do-plugin: the device is optional, and its folder belongs to the system.
+# Installing and removing are clock/setup's, which the release carries beside the device (do-release). Not part of do-plugin: the
+# device is optional, and its folder belongs to the system.
 
 set -e
 HERE="${0:A:h}"
 NAME="GenBridgeClock"
-BUNDLE="$HERE/build/$NAME.driver"
-TARGET="/Library/Audio/Plug-Ins/HAL/$NAME.driver"
-TEST="$HERE/build/clockTest"
-
-restart_sound() {
-    print "Restarting the Mac's sound service. Sound stops for a few seconds..."
-    sudo killall coreaudiod
-    sleep 5
-}
+OUT="${GENBRIDGE_PLUGIN_OUT_DIR:-$HERE/build}/GenBridge Clock"
+BUNDLE="$OUT/$NAME.driver"
+TEST="$OUT/clockTest"
 
 case "${1:-}" in
     ""|install) ;;
-    remove)
-        if [[ ! -d "$TARGET" ]]; then
-            print "GenBridge Clock is not installed."
-            exit 0
-        fi
-        sudo rm -rf "$TARGET"
-        restart_sound
-        print "Removed GenBridge Clock."
-        exit 0
-        ;;
+    remove) exec zsh "$HERE/clock/setup" remove ;;
     *) print -u2 "usage: ${0:t} [install|remove]"; exit 2 ;;
 esac
 
 VERSION="${GENBRIDGE_VERSION:-$(git -C "$HERE" describe --tags --always --dirty 2>/dev/null | sed "s/^[Vv]//")}"
-FLAGS=(-O2 -std=gnu11 -Wall -Wextra -Wno-four-char-constants -I"$HERE/clock" -framework CoreAudio -framework CoreFoundation)
+VERSION="${VERSION:-0}"
+FLAGS=(-O2 -std=gnu11 -Wall -Wextra -Wno-four-char-constants -DGB_VERSION_STRING="\"$VERSION\""
+    -I"$HERE/clock" -framework CoreAudio -framework CoreFoundation)
 
 rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE/Contents/MacOS"
@@ -52,8 +40,8 @@ cat > "$BUNDLE/Contents/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key>         <string>com.chrispurusha.genbridge.clock</string>
     <key>CFBundleName</key>               <string>GenBridge Clock</string>
     <key>CFBundlePackageType</key>        <string>BNDL</string>
-    <key>CFBundleShortVersionString</key> <string>${VERSION:-0}</string>
-    <key>CFBundleVersion</key>            <string>${VERSION:-0}</string>
+    <key>CFBundleShortVersionString</key> <string>$VERSION</string>
+    <key>CFBundleVersion</key>            <string>$VERSION</string>
     <key>LSMinimumSystemVersion</key>     <string>12.0</string>
     <key>CFPlugInFactories</key>
     <dict><key>7A3D04F8-788C-4B7B-8209-18E2199FFFAF</key><string>GenBridgeClockFactory</string></dict>
@@ -65,24 +53,11 @@ PLIST
 codesign --force --sign - "$BUNDLE" 2>/dev/null
 print "Built: $BUNDLE  ($(lipo -archs "$BUNDLE/Contents/MacOS/$NAME"))"
 
-clang "${FLAGS[@]}" "$HERE/clock/test/clockTest.c" -o "$TEST"
+clang "${FLAGS[@]}" -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 "$HERE/clock/test/clockTest.c" -o "$TEST"
+codesign --force --sign - "$TEST" 2>/dev/null
+cp "$HERE/clock/setup" "$OUT/"
+
+if [[ "${1:-}" == install ]]; then
+    exec zsh "$OUT/setup" install       # which runs the checks first
+fi
 "$TEST" "$BUNDLE"
-
-[[ "${1:-}" == install ]] || exit 0
-
-print "Installing needs your password."
-sudo rm -rf "$TARGET"
-sudo cp -R "$BUNDLE" "$TARGET"
-sudo chown -R root:wheel "$TARGET"
-sudo xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
-restart_sound
-
-for i in 1 2 3 4 5 6 7 8; do
-    if "$TEST" --installed; then
-        exit 0
-    fi
-    sleep 1
-done
-
-print "macOS did not load it: GenBridge Clock is not in the device list. Take it out again with: ./${0:t} remove"
-exit 1

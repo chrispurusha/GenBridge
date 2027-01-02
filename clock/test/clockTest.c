@@ -39,6 +39,7 @@
 #define CYCLES    (4096)
 
 static AudioServerPlugInDriverRef gDriver;
+static bool                       gAbsent;     // not in the Mac's device list, or not yet: exit code 3
 static int                        gFailed;
 static AudioObjectID              gAsked[8];
 static UInt64                     gAction[8];
@@ -274,7 +275,7 @@ static bool load(const char * path) {
 static void test_bundle(const char * path) {
     static const UInt32 kDevice[] = {
         'bcls', 'clas', 'stdv', 'lnam', 'lmak', 'uid ', 'muid', 'tran', 'ownd', 'stm#', 'ctrl', 'akin', 'clkd', 'livn', 'goin', 'dflt', 'sflt',
-        'ltnc', 'saft', 'hidn', 'ring', 'nsrt', 'nsr#', 'dch2', 'srnd', 'clok', 'cstb'
+        'ltnc', 'saft', 'hidn', 'ring', 'nsrt', 'nsr#', 'dch2', 'srnd', 'clok', 'cstb', 'fwvn'
     };
     static const UInt32 kStream[] = {'bcls', 'clas', 'stdv', 'ownd', 'sact', 'sdir', 'term', 'schn', 'ltnc', 'sfmt', 'pft ', 'sfma', 'pfta'};
     static float        played[BLOCK][GB_CLOCK_CHANNELS];
@@ -477,6 +478,7 @@ static void test_installed(bool loop) {
     check("both devices are in the Mac's device list", (clock != 0) && (back != 0));
 
     if ((clock == 0) || (back == 0)) {
+        gAbsent = true;
         return;
     }
     bool                      started = (AudioDeviceCreateIOProcID(clock, cycle_out, NULL, &play_id) == noErr) && (AudioDeviceStart(clock, play_id) == noErr);
@@ -539,5 +541,5 @@ int main(int argc, char ** argv) {
         test_bundle(argv[1]);
     }
     printf("%s\n", (gFailed == 0) ? "ALL PASSED" : "CHECKS FAILED");
-    return (gFailed == 0) ? 0 : 1;
+    return gAbsent ? 3 : ((gFailed == 0) ? 0 : 1);
 }

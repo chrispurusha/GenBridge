@@ -1,0 +1,67 @@
+#!/bin/zsh
+#
+# Installs or removes GenBridge Clock, the optional sound device beside this script. Docs/playing-out.md has what it is for.
+#
+#   zsh setup install     asks for your password, and STOPS ALL SOUND on this Mac for a few seconds
+#   zsh setup remove      the same, to take it out again
+#
+# In the release as it is, and what ./do-clock runs.
+
+HERE="${0:A:h}"
+NAME="GenBridgeClock.driver"
+TARGET="${GENBRIDGE_CLOCK_TARGET:-/Library/Audio/Plug-Ins/HAL}/$NAME"     # the variable is for trying this script out
+WORK=""
+
+say_and_stop() { print -u2 "$1"; exit 1; }
+
+restart_sound() {
+    print "Restarting the Mac's sound service. Sound stops for a few seconds..."
+    sudo killall coreaudiod
+    sleep 5
+}
+
+case "${1:-}" in
+    remove)
+        [[ -d "$TARGET" ]] || { print "GenBridge Clock is not installed."; exit 0; }
+        print "Removing GenBridge Clock needs your password."
+        sudo rm -rf "$TARGET" || say_and_stop "It was not removed."
+        restart_sound
+        print "GenBridge Clock is removed."
+        exit 0 ;;
+    install) ;;
+    *) print -u2 "usage: zsh ${0:t} install|remove"; exit 2 ;;
+esac
+
+[[ -d "$HERE/$NAME" && -f "$HERE/clockTest" ]] || say_and_stop "$NAME and clockTest have to be beside this script."
+
+# From copies that are not in quarantine: macOS stops a downloaded program that is not notarized
+WORK=$(mktemp -d) || exit 1
+trap 'rm -rf "$WORK"' EXIT
+cp -R "$HERE/$NAME" "$HERE/clockTest" "$WORK/" || say_and_stop "It could not be copied."
+xattr -cr "$WORK"
+
+"$WORK/clockTest" "$WORK/$NAME" || say_and_stop "It did not pass its checks on this Mac, so nothing was installed."
+
+print
+print "Installing GenBridge Clock needs your password."
+sudo mkdir -p "${TARGET:h}" && sudo rm -rf "$TARGET" && sudo cp -R "$WORK/$NAME" "$TARGET" && sudo chown -R root:wheel "$TARGET" \
+    || say_and_stop "It was not installed."
+restart_sound
+
+for i in {1..8}; do
+    report=$("$WORK/clockTest" --installed)
+    result=$?
+    (( result == 3 )) || break      # 3: not in the Mac's device list, or not yet
+    sleep 1
+done
+print -r -- "$report"
+
+if (( result == 3 )); then
+    print "macOS did not load GenBridge Clock, so it is taken out again."
+    sudo rm -rf "$TARGET"
+elif (( result == 0 )); then
+    print "GenBridge Clock is installed."
+else
+    print "GenBridge Clock is installed, but did not pass every check above."
+fi
+exit $result

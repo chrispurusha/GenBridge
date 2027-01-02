@@ -66,19 +66,19 @@ It carries one stereo pair to one device. If you change Live's sample rate, it f
 ## GenBridge Clock: installing and removing it
 
 GenBridge Clock is an optional sound device with no hardware behind it. It makes no sound itself: it keeps time for the DAW, by the Mac's own timer, so the DAW does not depend on any card. It is for the Mac only,
-new, and not in the releases yet: it is installed from a copy of this repository.
+and new.
 
-**Quit your DAW and save your work first: all sound on the Mac stops for a few seconds.** Then, in Terminal, in the GenBridge folder:
-
-```
-./do-clock install
-```
-
-It asks for your password, as the folder it goes in belongs to the system. At the end it says either `ALL PASSED`, or that macOS did not load it. To take it out again, which stops the sound for a few seconds too:
+**Quit your DAW and save your work first: all sound on the Mac stops for a few seconds.** Then open the downloaded GenBridge `.dmg`, and copy the line under
+*TO INSTALL IT* in its `Read Me First.txt` into Terminal. It looks like this, with the version you have:
 
 ```
-./do-clock remove
+zsh "/Volumes/GenBridge 0.1.1-beta.5/GenBridge Clock/setup" install
 ```
+
+From a copy of this repository it is `./do-clock install`.
+
+It asks for your password, as the folder it goes in belongs to the system. At the end it says whether the clock is installed; if macOS did not load it, it is taken
+out again. To remove it, which stops the sound for a few seconds too, use the same line with `remove` in place of `install`.
 
 It appears as two devices, in any program's list:
 
@@ -109,7 +109,7 @@ Every row and figure explains itself when you rest the mouse on it; press **?** 
 ## Questions
 
 **Does a clock without hardware jitter?** Not in the sound. GenBridge Clock counts from the Mac's timer, in a straight line. What varies is the moment the DAW is called to fill a buffer, as it does with any card,
-and the buffer covers it. `build/clockTest --installed` measures both on your Mac.
+and the buffer covers it. Installing it ends with a measurement of both on your Mac.
 
 **Does the resampling harm the sound?** Its error is about 100 dB below the signal. The speed is corrected by some parts in a million, far less than anyone can hear. [How it works](how-it-works.md) has the measurements.
 

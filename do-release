@@ -27,6 +27,11 @@ release_build env SYNTHLIB_RELEASE_BUILD=1 GENBRIDGE_VERSION="$VERSION_CLEAN" GE
 release_check_bundle "$STAGE/monitor/GenBridge Monitor.app"
 cp -R "$STAGE/monitor/GenBridge Monitor.app" "$RELEASE_DIR/"
 
+print "==> GenBridge Clock"
+release_build env GENBRIDGE_VERSION="$VERSION_CLEAN" GENBRIDGE_PLUGIN_OUT_DIR="$STAGE/clock" ./do-clock
+release_check_bundle "$STAGE/clock/GenBridge Clock/GenBridgeClock.driver"
+cp -R "$STAGE/clock/GenBridge Clock" "$RELEASE_DIR/"
+
 release_plugin_licences
 release_licence LICENSE "GenBridge (GPLv3).txt"
 
@@ -40,6 +45,7 @@ WHAT IS IN HERE
   GenBridge.component  the Audio Unit       - Logic, GarageBand, MainStage...
 
   GenBridge Monitor.app    a small app - see GENBRIDGE MONITOR near the end
+  GenBridge Clock          an optional sound device - see GENBRIDGE CLOCK at the end
 
   The same plug-in in two formats; install whichever your host uses, or both.
   Each appears in your host as TWO devices:
@@ -290,9 +296,28 @@ The GenBridge plug-in follows the same rule from its side: if the monitor opened
 a device first, the plug-in shows "shared" and the monitor's size. That is
 expected, and its latency figures account for it.
 
+GENBRIDGE CLOCK (OPTIONAL)
+
+A sound device with no hardware behind it, for a DAW to run from, so it does not
+depend on any card. You do not need it for anything above. With GenBridge
+Monitor it carries everything the DAW plays to your sound card, the metronome
+and the cue included. What it is good for, and how to set it up, with pictures:
+
+    https://github.com/chrispurusha/GenBridge/blob/main/Docs/playing-out.md
+
+TO INSTALL IT, save your work and quit your DAW: ALL SOUND ON THE MAC STOPS FOR
+A FEW SECONDS. Then in Terminal:
+
+    zsh "/Volumes/$VOLUME/GenBridge Clock/setup" install
+
+It asks for your password (nothing shows as you type it), and says at the end
+whether macOS took it. If not, it takes itself out again. TO REMOVE IT:
+
+    zsh "/Volumes/$VOLUME/GenBridge Clock/setup" remove
+
 REQUIREMENTS
 
-macOS 11.5 or later, Apple Silicon or Intel.
+macOS 12 or later, Apple Silicon or Intel.
 A VST3 or Audio Unit host for the plug-in, which does not work on its own.
 
 LICENCES

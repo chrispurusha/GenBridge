@@ -28,7 +28,7 @@ Features
 - Run tools/vst3check with at least three audio inputs connected: with fewer, "device restored from the saved UID, not the default" is SKIPPED (it uses the third input). The run opens an input device for a few seconds
 
 - Guide: a picture of GenBridge Monitor with GenBridge Clock Return as its input, and one of Live's audio settings, once the clock is installed
-- GenBridge Clock: once it is known to load on other Macs, offer it in the .dmg and ChrisPurushaInstaller (it needs a password and a restart of the sound service)
+- GenBridge Clock: in the .dmg with its own setup script; offer it in ChrisPurushaInstaller too, once it is known to load on other Macs (it needs a password and a restart of the sound service)
 
 Bugs
 

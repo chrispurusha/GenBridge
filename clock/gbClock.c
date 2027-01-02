@@ -28,10 +28,14 @@
 
 #include "gbClock.h"
 
-#define CHANNELS    (GB_CLOCK_CHANNELS)
-#define RING        (65536u)            // a power of two
-#define PERIOD      (16384u)
-#define RATES       (4)
+#ifndef GB_VERSION_STRING
+#define GB_VERSION_STRING    "dev"
+#endif
+
+#define CHANNELS             (GB_CLOCK_CHANNELS)
+#define RING                 (65536u)   // a power of two
+#define PERIOD               (16384u)
+#define RATES                (4)
 
 enum {
     eClock = 2,         // the one a DAW plays to
@@ -104,7 +108,7 @@ static bool put_text(tValue * value, UInt32 * size, CFStringRef text) {
 
 static bool is_text(AudioObjectPropertySelector selector) {
     return (selector == kAudioObjectPropertyManufacturer) || (selector == kAudioPlugInPropertyResourceBundle) || (selector == kAudioObjectPropertyName)
-           || (selector == kAudioDevicePropertyDeviceUID) || (selector == kAudioDevicePropertyModelUID);
+           || (selector == kAudioObjectPropertyFirmwareVersion) || (selector == kAudioDevicePropertyDeviceUID) || (selector == kAudioDevicePropertyModelUID);
 }
 
 static bool plug_in_value(AudioObjectPropertySelector selector, tValue * value, UInt32 * size) {
@@ -151,6 +155,8 @@ static bool device_value(AudioObjectID object, const AudioObjectPropertyAddress 
         case kAudioDevicePropertyDeviceUID:             return put_text(value, size, listens ? CFSTR(GB_CLOCK_RETURN_UID) : CFSTR(GB_CLOCK_UID));
 
         case kAudioDevicePropertyModelUID:              return put_text(value, size, CFSTR("GenBridgeClock_Model"));
+
+        case kAudioObjectPropertyFirmwareVersion:       return put_text(value, size, CFSTR(GB_VERSION_STRING));
 
         case kAudioDevicePropertyTransportType:         return put_number(value, size, kAudioDeviceTransportTypeVirtual);
 
