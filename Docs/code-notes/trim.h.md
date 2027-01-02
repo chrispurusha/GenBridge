@@ -16,3 +16,9 @@ What is saved is unchanged in kind: the plug-in's device record and the Monitor'
 the control's position is worked out from it (`trim_normalized()`). A project saved before this keeps its gain
 exactly; only the host's automation lane, which stores the control's position, reads differently - CT: not
 heavily in use, no conversion wanted.
+
+## 2. The bar (`trimBar.h`)
+
+One for the plug-in and GenBridge Monitor: a press sets the level where it lands, a drag follows the pointer, past the ends too, and a
+double-click goes to 0 dB. Nothing snaps. The panels take presses and drags apart for this (`press`, `dragTo`), where a drag used to be
+a stream of clicks, in which a double-click cannot be told from a drag.

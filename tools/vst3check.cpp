@@ -23,7 +23,9 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <pthread.h>
 #include <string>
+#include <thread>
 #include <vector>
 #include <CoreAudio/CoreAudio.h>
 #include <CoreAudio/HostTime.h>
@@ -1211,6 +1213,8 @@ static void midi_out_test(IPluginFactory * factory, IPluginFactory2 * factory2, 
 }
 
 // notes §51 - the play-out role on a real device, with a tone at -100 dB. Reads the figures off the panel's own status
+static bool gHostPlaying = false;      // what the transport says to run_play()'s plug-in
+
 static int run_play(IAudioProcessor * proc, int blocks, int32 mode, bool realTime, IParameterChanges * change, float * mostOut) {
     static double phase = 0.0;
     float         in[2][128], out[2][128];
@@ -1241,6 +1245,13 @@ static int run_play(IAudioProcessor * proc, int blocks, int32 mode, bool realTim
         data.symbolicSampleSize    = kSample32;
         data.processMode           = mode;
         data.inputParameterChanges = (block == 0) ? change : nullptr;
+
+        ProcessContext context;
+
+        memset(&context, 0, sizeof(context));
+        context.sampleRate  = 48000.0;
+        context.state       = gHostPlaying ? (uint32)ProcessContext::kPlaying : 0;
+        data.processContext = &context;
         proc->process(data);
 
         bool same = true;
@@ -1419,7 +1430,160 @@ static void play_out_test(IPluginFactory * factory, const TUID processorCid, IEd
     comp->release();
 }
 
+// gbBridge notes §81 - the order of preference, with an aggregate of the named output as the device that comes and goes
+static const char * const kCardName = "GenBridge Check Card";
+static const char * const kCardUid  = "com.chrispurusha.genbridge.check.card";
+
+static AudioObjectID plug_in_card(const std::string & uid) {
+    CFStringRef            part   = CFStringCreateWithCString(nullptr, uid.c_str(), kCFStringEncodingUTF8);
+    CFStringRef            name   = CFStringCreateWithCString(nullptr, kCardName, kCFStringEncodingUTF8);
+    CFStringRef            id     = CFStringCreateWithCString(nullptr, kCardUid, kCFStringEncodingUTF8);
+    CFMutableDictionaryRef sub    = CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFMutableDictionaryRef whole  = CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    AudioObjectID          device = 0;
+
+    CFDictionarySetValue(sub, CFSTR(kAudioSubDeviceUIDKey), part);
+
+    CFArrayRef             parts  = CFArrayCreate(nullptr, (const void **)&sub, 1, &kCFTypeArrayCallBacks);
+
+    CFDictionarySetValue(whole, CFSTR(kAudioAggregateDeviceNameKey), name);
+    CFDictionarySetValue(whole, CFSTR(kAudioAggregateDeviceUIDKey), id);
+    CFDictionarySetValue(whole, CFSTR(kAudioAggregateDeviceSubDeviceListKey), parts);
+    AudioHardwareCreateAggregateDevice(whole, &device);
+    CFRelease(parts);
+    CFRelease(whole);
+    CFRelease(sub);
+    CFRelease(id);
+    CFRelease(name);
+    CFRelease(part);
+    return device;
+}
+
+static int (*gSlotFn)(bool, const char *) = nullptr;      // gb_slot_for_uid()
+
+static bool plays_within(IAudioProcessor * proc, const char * name, double seconds) {
+    float most = 0.0f;
+
+    for (int i = 0; i < (int)(seconds * 5.0); i++) {
+        (void)run_play(proc, 75, kRealtime, true, nullptr, &most);
+
+        if (status_playing(name) != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static std::string saved_by(IComponent * comp) {
+    MemStream out;
+
+    comp->getState(&out);
+    return out.buf;
+}
+
+static void output_order_test(IPluginFactory * factory, const TUID processorCid, IEditController * ctrl, FUnknown * hostApp, const char * name) {
+    std::string       uid  = uid_of_output(name);
+    IComponent *      comp = nullptr;
+    IAudioProcessor * proc = nullptr;
+    ProcessSetup      setup;
+    MemStream         saved;
+    float             most = 0.0f;
+
+    printf("\nthe order of preference: '%s', then '%s'\n", kCardName, name);
+    factory->createInstance(processorCid, IComponent::iid, (void **)&comp);
+
+    if (uid.empty() || (comp == nullptr)) {
+        return;
+    }
+    comp->initialize(hostApp);
+    comp->queryInterface(IAudioProcessor::iid, (void **)&proc);
+    memset(&setup, 0, sizeof(setup));
+    setup.processMode        = kRealtime;
+    setup.symbolicSampleSize = kSample32;
+    setup.maxSamplesPerBlock = 128;
+    setup.sampleRate         = 48000.0;
+
+    const std::string card  = std::string("prefer=") + kCardUid + "\t" + kCardName + "\n";
+    const std::string other = "prefer=" + uid + "\t" + name + "\n";
+
+    saved.buf    = "GENBRIDGE3\n" + card + other + "active=" + kCardUid + "\nrole=play\n";
+    comp->setState(&saved);
+    proc->setupProcessing(setup);
+    gHostPlaying = true;
+    comp->setActive(true);
+    check("with the first away, the second plays", plays_within(proc, name, 6.0));
+    check("the first keeps its place", saved_by(comp).find(card + other) != std::string::npos);
+
+    (void)run_play(proc, 600, kRealtime, true, nullptr, &most);
+
+    const tGbStatus * status = status_playing(name);
+    const int         under  = (status != nullptr) ? atomic_load(&status->underruns) : 0;
+    const int         resync = (status != nullptr) ? atomic_load(&status->resyncs) : 0;
+    AudioObjectID     device = 0;
+    std::thread       hand([&] { usleep(300000); device = plug_in_card(uid); });      // it takes a while, and this thread is the host's
+
+
+    (void)run_play(proc, 1500, kRealtime, true, nullptr, &most);
+    hand.join();
+    check("the card was plugged in", device != 0);
+    check("while the host plays, the sound stays where it is", status_playing(name) != nullptr);
+    printf("    before: under %d, resync %d; after: %d, %d\n", under, resync, (status != nullptr) ? atomic_load(&status->underruns) : -1,
+           (status != nullptr) ? atomic_load(&status->resyncs) : -1);
+    check("and there is no gap in it", (status != nullptr) && (atomic_load(&status->underruns) == under) && (atomic_load(&status->resyncs) == resync));
+    gHostPlaying = false;
+    check("when the host stops, the card is taken", plays_within(proc, kCardName, 6.0));
+    gHostPlaying = true;
+    (void)run_play(proc, 300, kRealtime, true, nullptr, &most);
+    AudioHardwareDestroyAggregateDevice(device);
+    check("pulled out while playing: the second takes over at once", plays_within(proc, name, 6.0));
+    gHostPlaying = false;
+    (void)run_play(proc, 75, kRealtime, true, nullptr, &most);
+    device = plug_in_card(uid);
+    check("back while the host is stopped: taken at once", plays_within(proc, kCardName, 6.0));
+
+    // ---- chosen by hand
+    ParamID    id    = 0;
+    ParamValue value = 0.0, none = 0.0;
+
+    bool there = param_value_for(ctrl, "Capture Device", "None", true, &id, &none) && (gSlotFn != nullptr) && (gSlotFn(true, uid.c_str()) > 0);
+
+    value = there ? ((ParamValue)gSlotFn(true, uid.c_str()) / 63.0) : 0.0;      // its place in the list of outputs
+    check("the device can be chosen", there);
+
+    if (there) {
+        OneChange pick(id, value);
+
+        (void)run_play(proc, 75, kRealtime, true, &pick, &most);
+        check("one chosen by hand plays", plays_within(proc, name, 6.0));
+        check("and is now above the card", saved_by(comp).find(other + card) != std::string::npos);
+
+        OneChange off(id, none);
+
+        (void)run_play(proc, 900, kRealtime, true, &off, &most);
+        check("None plays out of nothing", (status_playing(name) == nullptr) && (status_playing(kCardName) == nullptr));
+
+        MemStream again;
+
+        again.buf = saved_by(comp);
+        comp->setActive(false);
+        comp->setState(&again);
+        comp->setActive(true);
+        (void)run_play(proc, 900, kRealtime, true, nullptr, &most);
+        check("and still does after saving and loading", (status_playing(name) == nullptr) && (status_playing(kCardName) == nullptr));
+    }
+    AudioHardwareDestroyAggregateDevice(device);
+    comp->setActive(false);
+    proc->release();
+    comp->terminate();
+    comp->release();
+    CFPreferencesSetAppValue(CFSTR("outputs"), nullptr, CFSTR("com.chrispurusha.genbridge.test"));
+    CFPreferencesAppSynchronize(CFSTR("com.chrispurusha.genbridge.test"));
+}
+
 int main(int argc, char ** argv) {
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);      // this thread is the host's audio
+    setenv("GENBRIDGE_TEST", "1", 1);      // a list of outputs of its own, not the user's
+
     if (argc < 2) {
         printf("usage: vst3check <plugin.vst3> [--block N]\n");
         printf("  --block N   max samples per block to declare, as a host would (default 512)\n");
@@ -1432,6 +1596,7 @@ int main(int argc, char ** argv) {
         printf("  --rate HZ         the device rate the plug-in asks for: 44100, 48000, 88200 or 96000\n");
         printf("  --shared NAME     ONLY two effects sharing the named device's buffer size, then exit\n");
         printf("  --out NAME        ONLY the play-out role on the named output, at -100 dB, then exit\n");
+        printf("  --order NAME      the same, and ONLY which of several outputs is taken\n");
         return 2;
     }
 
@@ -1442,12 +1607,16 @@ int main(int argc, char ** argv) {
     const char * playBuffer = nullptr;
     const char * sharedName = nullptr;
     const char * outName    = nullptr;
+    bool         orderOnly  = false;
 
     for (int i = 2; i < argc; i++) {
         if ((strcmp(argv[i], "--shared") == 0) && ((i + 1) < argc)) {
             sharedName = argv[i + 1];
         } else if ((strcmp(argv[i], "--out") == 0) && ((i + 1) < argc)) {
             outName = argv[i + 1];
+        } else if ((strcmp(argv[i], "--order") == 0) && ((i + 1) < argc)) {
+            outName   = argv[i + 1];
+            orderOnly = true;
         } else if ((strcmp(argv[i], "--block") == 0) && ((i + 1) < argc)) {
             maxBlock = atoi(argv[i + 1]);
         } else if ((strcmp(argv[i], "--play") == 0) && ((i + 2) < argc)) {
@@ -1502,6 +1671,8 @@ int main(int argc, char ** argv) {
     if (gWatch && (gStatusFn == nullptr)) {
         printf("    --watch: gb_status is not exported by this build; tracing disabled\n");
     }
+
+    gSlotFn = (int (*)(bool, const char *))dlsym(lib, "gb_slot_for_uid");
 
     auto entry = (bool (*)(void *))dlsym(lib, "bundleEntry");
 
@@ -1609,7 +1780,10 @@ int main(int argc, char ** argv) {
 
     // notes §51
     if ((outName != nullptr) && (controller != nullptr)) {
-        play_out_test(factory, processorCid, controller, &hostApp, outName);
+        if (!orderOnly) {
+            play_out_test(factory, processorCid, controller, &hostApp, outName);
+        }
+        output_order_test(factory, processorCid, controller, &hostApp, outName);
         printf("\n%s (%d failure%s)\n", (gFailures == 0) ? "all checks passed" : "CHECKS FAILED",
                gFailures, (gFailures == 1) ? "" : "s");
         return (gFailures == 0) ? 0 : 1;

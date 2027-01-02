@@ -43,6 +43,9 @@ clang++ -O2 -std=gnu++17 -Wall \
     -framework CoreAudio \
     -framework CoreMIDI
 
+clang -O2 -std=gnu11 -Wall -I "$HERE/../plugin" -I "$HERE/../../SynthLib/audio" -o "$HERE/outputsTest" "$HERE/outputsTest.c" "$HERE/../plugin/gbOutputs.c" -framework CoreFoundation
+"$HERE/outputsTest"
+
 echo "Built: $HERE/vst3host"
 echo "Built: $HERE/vst3check"
 echo "  ./vst3host  ../build/GenBridge.vst3 --shot /tmp/editor.png"

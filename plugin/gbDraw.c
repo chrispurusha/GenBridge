@@ -28,7 +28,7 @@
 #include "gbDraw.h"
 #include "gbMidi.h"
 #include "gbParams.h"
-#include "../poc/trim.h"         // trim_text()
+#include "../poc/trimBar.h"      // and trim.h
 #include "gbStatus.h"
 
 #include "device.h"
@@ -946,6 +946,103 @@ static void draw_effect_latency_row(char * buffer, unsigned long len) {
 }
 
 // Under the popups, and not at all while one is open
+// ---- the order of preference, playing out - notes §32 ----
+#define OUTPUTS_ROW_H     (16.0)
+#define OUTPUTS_TEXT_H    (11.0)
+
+static tGbOutputsView gOutputs;
+
+void gb_draw_set_outputs(const tGbOutputsView * outputs) {
+    gOutputs = *outputs;
+}
+
+static double outputs_y(int i) {                                      // -1: the heading
+    return telemetry_y() + 84.0 + (OUTPUTS_ROW_H * (double)i);
+}
+
+static tRectangle output_button(int i, tGbEdit which) {
+    double x = (which == eGbEditOutputUp) ? 384.0 : ((which == eGbEditOutputDown) ? 410.0 : 450.0);
+    double w = (which == eGbEditOutputUp) ? 14.0 : ((which == eGbEditOutputDown) ? 28.0 : 36.0);
+
+    return (tRectangle){{
+                            x, outputs_y(i)
+                        }, {
+                            w, 9.0
+                        }
+    };
+}
+
+static bool output_button_there(int i, tGbEdit which) {
+    switch (which) {
+        case eGbEditOutputUp:
+            return i > 0;
+
+        case eGbEditOutputDown:
+            return (i + 1) < gOutputs.list.count;
+
+        default:
+            return gb_slot_for_uid(true, gOutputs.list.entry[i].uid) < 0;   // one that is connected is only moved
+    }
+}
+
+static bool any_output_connected(void) {
+    for (int i = 0; i < gOutputs.list.count; i++) {
+        if (gb_slot_for_uid(true, gOutputs.list.entry[i].uid) > 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void draw_outputs(const tGbStatus * status) {
+    static const struct {
+        tGbEdit      which;
+        const char * name;
+    }    kButton[3] = {{eGbEditOutputUp, "Up"}, {eGbEditOutputDown, "Down"}, {eGbEditOutputForget, "Forget"}};
+    char text[96];
+
+    set_rgb_colour((tRgb)GB_CAPTION_GREY);
+    render_text(mainArea, (tRectangle){{20.0, outputs_y(-1)}, {0.0, OUTPUTS_TEXT_H}},
+                (gOutputs.list.count == 0) ? "Order of preference: each Device you choose is remembered here"
+                : (gOutputs.returned ? "Order of preference - a more preferred one is back, and is taken when the host stops"
+                   : "Order of preference - the first that is connected is used"));
+    tip((tRectangle){{20.0, outputs_y(-1) - 2.0}, {330.0, OUTPUTS_ROW_H * (double)(gOutputs.list.count + 1)}}, "ROW", "Order of preference");
+
+    for (int i = 0; i < gOutputs.list.count; i++) {
+        int  slot   = gb_slot_for_uid(true, gOutputs.list.entry[i].uid);
+        bool in_use = (slot > 0) && (slot == gb_device_slot(gDevice)) && (status != NULL) && atomic_load(&status->active);
+
+        set_rgb_colour(in_use ? (tRgb){0.45, 0.75, 0.50}
+                                                         : ((slot > 0) ? (tRgb){0.92, 0.92, 0.94}
+                                                                                                  : (tRgb){0.48, 0.48, 0.50}));
+        snprintf(text, sizeof(text), "%d  %.38s", i + 1, (gOutputs.list.entry[i].name[0] != '\0') ? gOutputs.list.entry[i].name : gOutputs.list.entry[i].uid);
+        render_text(mainArea, (tRectangle){{20.0, outputs_y(i)}, {0.0, OUTPUTS_TEXT_H}}, text);
+        render_text(mainArea, (tRectangle){{290.0, outputs_y(i)}, {0.0, OUTPUTS_TEXT_H}}, in_use ? "in use" : ((slot > 0) ? "connected" : "not connected"));
+
+        for (int b = 0; b < 3; b++) {
+            if (output_button_there(i, kButton[b].which)) {
+                draw_button(mainArea, output_button(i, kButton[b].which), kButton[b].name, (tRgb){0.30, 0.30, 0.33});
+                tip(draw_button_bounds(output_button(i, kButton[b].which)), "BUTTON", kButton[b].name);
+            }
+        }
+    }
+}
+
+static bool outputs_click(double x, double y, tGbEditRequest * request) {
+    for (int i = 0; i < gOutputs.list.count; i++) {
+        for (tGbEdit which = eGbEditOutputUp; which <= eGbEditOutputForget; which = (tGbEdit)(which + 1)) {
+            if (output_button_there(i, which) && hit(draw_button_bounds(output_button(i, which)), x, y)) {
+                request->which      = which;
+                request->normalized = (double)i;
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 static void draw_tip(void) {
     if (!gContextMenu.active && !alert_dialog_active()) {
         tooltip_draw(GB_CANVAS_W, GB_CANVAS_H, 0.0);
@@ -999,7 +1096,8 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
             snprintf(buffer, sizeof(buffer), "waiting for %s - the host plays this track itself", status->waitingName);
         } else {
             snprintf(buffer, sizeof(buffer), "%s - until then the host plays this track itself",
-                     (gb_device_slot(gDevice) > 0) ? "opening the device" : "choose a Device");
+                     ((gOutputs.list.count > 0) && !any_output_connected()) ? "none of the devices below is connected"
+                     : ((gb_device_slot(gDevice) > 0) ? "opening the device" : "choose a Device"));
         }
     } else if (gSource >= 0.5) {
         // notes §16
@@ -1390,6 +1488,10 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
                  (status != NULL) ? atomic_load(&status->eventsOut) : 0);
         stat(kCol[0], y, "notes", buffer);
     }
+
+    if (gAlign.playing) {
+        draw_outputs(status);
+    }
     // LAST, so it draws over everything - and the hover update goes here rather than in the click
     // path because the highlight has to follow the pointer while no button is down.
     draw_tip();
@@ -1417,6 +1519,8 @@ static double step(double normalized, int count, int delta) {
     }
     return (double)index / (double)(count - 1);
 }
+
+static tTrimBar gTrimBar;
 
 bool gb_draw_click(double x, double y, tGbEditRequest * request) {
     struct {
@@ -1781,6 +1885,10 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
         }
     }
 
+    if (gAlign.playing && outputs_click(x, y, request)) {
+        return true;
+    }
+
     if (!gInstrument && gAlign.aligning && hit(realign_bounds(), x, y)) {
         request->which      = eGbEditRealign;
         request->normalized = 1.0;
@@ -1809,11 +1917,15 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
     tRectangle track = trim_track();
 
     if (hit(track, x, y)) {
-        double v = (x - track.coord.x) / track.size.w;
-
         request->which      = eGbEditTrim;
-        request->normalized = (v < 0.0) ? 0.0 : ((v > 1.0) ? 1.0 : v);
+        request->normalized = trim_bar_press(&gTrimBar, 1, track.coord.x, track.size.w, x, monotonic_seconds());
         return true;
     }
     return false;
+}
+
+bool gb_draw_drag(double x, tGbEditRequest * request) {
+    request->which      = eGbEditTrim;
+    request->normalized = trim_bar_at(&gTrimBar, x);
+    return gTrimBar.held;
 }

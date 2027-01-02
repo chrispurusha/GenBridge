@@ -213,6 +213,12 @@ bool gb_parse_state(tGbBridge * self, const char * blob, size_t length) {
     self->offsetUid[0]       = '\0';
     self->offsetDest[0]      = '\0';
 
+    bool         listed    = false;
+    bool         none      = false;
+    tGbOutputs   outputs;
+
+    memset(&outputs, 0, sizeof(outputs));
+
     const char * at        = blob;
     const char * end       = blob + length;
     tGbLine      line;
@@ -262,6 +268,11 @@ bool gb_parse_state(tGbBridge * self, const char * blob, size_t length) {
             // by definition in that state, so its name cannot be looked up - a UID is all there
             // would otherwise be to show, and a CoreAudio UID is not something to hand a user.
             copy_field(self->savedDeviceName, sizeof(self->savedDeviceName), value, valueLen);
+        } else if (line_key(&line, "prefer=", &value, &valueLen)) {
+            gb_outputs_read_line(&outputs, value, valueLen);          // gbOutputs notes §3
+            listed = true;
+        } else if (line_key(&line, "playsnone=", &value, &valueLen)) {
+            none = true;
         } else if (line_key(&line, "other=", &value, &valueLen)) {
             copy_field(self->otherSelector, sizeof(self->otherSelector), value, valueLen);
         } else if (line_key(&line, "active=", &value, &valueLen)) {
@@ -279,10 +290,23 @@ bool gb_parse_state(tGbBridge * self, const char * blob, size_t length) {
     }
     self->selectorPlays = (atomic_load(&self->role) == GB_ROLE_PLAY);
 
+    if (!listed) {
+        gb_outputs_start(&outputs, self->selectorPlays ? self->deviceSelector : self->otherSelector, self->selectorPlays ? self->savedDeviceName : "");
+    }
+    pthread_mutex_lock(&self->outputsLock);
+    self->outputs       = outputs;
+    pthread_mutex_unlock(&self->outputsLock);
+
+    none                = none && self->selectorPlays;
+    atomic_store(&self->outputsFollow, !none);
+
+    if (none) {
+        atomic_store(&self->wantedDevice, 0);
+    }
     // A device was named in the project, so it - and not a slot index recorded when the device
     // list had a different shape - decides what gets opened, until it either turns up or the
     // user chooses something else.
-    atomic_store(&self->savedDevicePending, self->deviceSelector[0] != '\0');
+    atomic_store(&self->savedDevicePending, (self->deviceSelector[0] != '\0') && !none);
 
     // notes §10
     if (atomic_load(&self->captureSource) != wasSource) {
@@ -465,6 +489,20 @@ static void text_add(tGbBridge * self, const char * format, ...) {
     self->stateLength += (size_t)wrote;
 }
 
+static void gb_add_outputs(tGbBridge * self) {
+    pthread_mutex_lock(&self->outputsLock);
+
+    for (int i = 0; i < self->outputs.count; i++) {
+        text_add(self, "prefer=%s\t%s\n", self->outputs.entry[i].uid, self->outputs.entry[i].name);
+    }
+
+    pthread_mutex_unlock(&self->outputsLock);
+
+    if (gb_playing(self) && !atomic_load(&self->outputsFollow)) {
+        text_add(self, "playsnone=1\n");
+    }
+}
+
 const char * gb_bridge_state(tGbBridge * self, size_t * length) {
     // notes §13
     gb_lock_config_from_host(self, "getState");
@@ -478,6 +516,7 @@ const char * gb_bridge_state(tGbBridge * self, size_t * length) {
     // gbBridgePrivate.h notes §22 - active= is the played device only in that role; an aligning one came from either
     bool swapped = self->selectorPlays && !gb_playing(self);
 
+    gb_add_outputs(self);      // before active=, which the controller's reader chooses by
     text_add(self, "active=%s\n", swapped ? self->otherSelector : self->deviceSelector);
 
     if ((swapped ? self->deviceSelector : self->otherSelector)[0] != '\0') {
@@ -574,6 +613,16 @@ bool gb_bridge_set_state(tGbBridge * self, const char * blob, size_t length) {
     return ok;
 }
 
+// What the bridge will open, as far as the project can say: the first of its list that is connected
+static void gb_most_preferred(const tGbOutputs * outputs, char * uid, size_t max) {
+    tDeviceInfo         list[DEVICE_MAX];
+    const tDeviceInfo * best = NULL;
+
+    if ((outputs->count > 0) && (gb_outputs_best(outputs, list, device_enumerate(list, DEVICE_MAX), &best) >= 0)) {
+        snprintf(uid, max, "%s", best->uid);
+    }
+}
+
 // notes §21
 void gb_state_parse_active(const char * blob, size_t length, tGbActive * out) {
     if (out == NULL) {
@@ -610,6 +659,9 @@ void gb_state_parse_active(const char * blob, size_t length, tGbActive * out) {
     tGbLine      line;
 
     bool         plays   = false;
+    tGbOutputs   outputs;
+
+    memset(&outputs, 0, sizeof(outputs));
 
     while (next_line(&at, end, &line)) {
         const char * value    = NULL;
@@ -643,8 +695,16 @@ void gb_state_parse_active(const char * blob, size_t length, tGbActive * out) {
         } else if (line_key(&line, "testnote=", &value, &valueLen)) {
             copy_field(scratch, sizeof(scratch), value, valueLen);
             out->testNote = atoi(scratch);
+        } else if (line_key(&line, "prefer=", &value, &valueLen)) {
+            gb_outputs_read_line(&outputs, value, valueLen);
+        } else if (line_key(&line, "playsnone=", &value, &valueLen)) {
+            out->playsNone = plays;
         } else if (line_key(&line, "active=", &value, &valueLen)) {
             copy_field(out->uid, sizeof(out->uid), value, valueLen);
+
+            if (plays) {
+                gb_most_preferred(&outputs, out->uid, sizeof(out->uid));
+            }
             out->valid = (out->uid[0] != '\0');
         } else if (line_key(&line, "dev=", &value, &valueLen) && (out->uid[0] != '\0')) {
             // THE LINE FOR THE ACTIVE DEVICE AND NO OTHER, recognised by the uid it ends with.

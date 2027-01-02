@@ -35,7 +35,7 @@ static const tSynthLibHelp kGmHelp[] = {
     {"OUTPUT", "Safety", "Extra sound kept in hand against dropouts, and that much more delay. At 0 it holds only what the buffers need."},
     {"OUTPUT", "Plug-in", "An Audio Unit effect in the path, such as an amplifier to play through. Its own delay is added to the latency."},
     {"ROW", "Input trim", "The level going in, before the plug-in. An amplifier plug-in is driven harder with more."},
-    {"ROW", "Output trim", "The level going out. 0 dB leaves it as it is."},
+    {"ROW", "Output trim", "The level going out. 0 dB leaves it as it is. Double-click for 0 dB."},
     {"ROW", "In", "What comes in after Input trim, left above right, from -60 dB. Red is at the top, where it distorts."},
     {"ROW", "Out", "What goes out after Output trim, left above right, from -60 dB. Red is at the top, where it distorts."},
     {"BUTTON", "Start and Stop", "Starts or stops the sound. It stays as you leave it, and starts again by itself next time."},

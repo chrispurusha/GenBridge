@@ -26,6 +26,7 @@
 #include <stdint.h>
 
 #include "device.h"     // DEVICE_UID_LEN, for the active device a saved blob names
+#include "gbOutputs.h"
 #include "gbMidi.h"     // GB_MIDI_NAME_LEN, for the destination it names beside it
 
 #ifdef __cplusplus
@@ -75,6 +76,12 @@ uint64_t gb_bridge_block_begin(tGbBridge * self, int32_t frames);
 // the block exactly as a note is placed.
 void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sampleOffset, uint64_t blockHostTime);
 
+// gbBridge.c notes §81 - the devices to play out of, for the panel
+void gb_bridge_outputs(tGbBridge * self, tGbOutputsView * view);
+void gb_bridge_output_move(tGbBridge * self, int i, int by);
+void gb_bridge_output_forget(tGbBridge * self, int i);
+void gb_bridge_transport(tGbBridge * self, bool playing);     // audio thread, every block
+
 // notes §4
 void gb_bridge_measure_trigger(tGbBridge * self, bool sawPress, bool held);
 
@@ -116,6 +123,7 @@ typedef struct {
     int      role;           // GB_ROLE_* - params notes §6
     bool     hostInput;      // capture from the host's own input rather than from a device
     bool     valid;
+    bool     playsNone;      // playing out, and None was chosen
 } tGbActive;
 
 void gb_state_parse_active(const char * blob, size_t length, tGbActive * out);

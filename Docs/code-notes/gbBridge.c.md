@@ -677,3 +677,18 @@ nothing for it to compensate. Extra Latency is left out for the same reason. The
 ## 80. A rate changed by something else (2027-01-02)
 
 captureBridge notes §44. The device is opened again: at the rate chosen here, or following the new one where none was.
+
+## 81. Playing out: which device (2027-01-02)
+
+`gbOutputs.c` has the list and its rules; here is when it is looked at. Every reconfigure in the play-out role asks for the
+first connected device (`gb_follow_outputs()`), except when one was just picked by hand, which plays and then goes above the
+other connected ones, or when None was picked, which holds until something else is.
+
+**A more preferred one that is back waits for the host to stop**, as a move is a gap. `hostPlaying` is the transport's;
+`gb_bridge_transport()` asks for another look when it goes off. A change made with Up or Down acts at once.
+
+**Another device coming or going does not touch the one in use.** The list change used to close and open the device whatever it
+was about. In this role `deviceAsked` tells a request (a rate, a buffer) from a look, and a look that ends at the device that
+is open, by its CoreAudio id, changes nothing. A device that came back has a new id, so it is opened again. Capture still reopens.
+
+The controller reads the same list out of the saved state (`gb_most_preferred()`), so the slot the host restores is the one opened.

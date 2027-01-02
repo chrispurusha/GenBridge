@@ -502,6 +502,11 @@ static uint32_t gb_state_params(const tSynthLibPluginDesc * desc, const void * d
     put_value(out, capacity, &count, kParamExtraLatency, active.extraLatencyMs / GB_EXTRA_LATENCY_MAX_MS);
     put_value(out, capacity, &count, kParamRole, gb_role_normalized(active.role));
 
+    if (active.playsNone) {
+        put_value(out, capacity, &count, kParamDevice, 0.0);
+        return count;
+    }
+
     if (!active.valid) {
         return count;
     }
@@ -685,7 +690,7 @@ static uint32_t gb_latency_samples(void * inst) {
 static void gb_block_begin(void * inst, uint32_t frames, const tSynthLibTransport * transport) {
     tGbPlugin * g = (tGbPlugin *)inst;
 
-    (void)transport;
+    gb_bridge_transport(g->bridge, (transport != NULL) && transport->valid && transport->playing);
     g->blockHostTime = (frames > 0u) ? gb_bridge_block_begin(g->bridge, (int32_t)frames) : mach_absolute_time();
 
     if (atomic_exchange(&g->measurePending, false)) {
@@ -887,6 +892,15 @@ static void gb_on_edit(void * user, const tGbEditRequest * request) {
             gb_align_receiver_realign(g->alignReceiver);   // not a parameter: nothing to save or automate
             return;
 
+        case eGbEditOutputUp:
+        case eGbEditOutputDown:
+            gb_bridge_output_move(g->bridge, (int)request->normalized, (request->which == eGbEditOutputUp) ? -1 : 1);
+            return;
+
+        case eGbEditOutputForget:
+            gb_bridge_output_forget(g->bridge, (int)request->normalized);
+            return;
+
         default:                  return;
     }
     synthlib_plugin_param_edited(g, id, request->normalized);
@@ -933,6 +947,13 @@ static void gb_sync(void * user, bool instrument) {
     align.autoSet      = gb_align_sender_auto_set(g->alignSender);
     gb_align_receiver_status(g->alignReceiver, &align.status);
     gb_draw_set_align(&align);
+
+    if (align.playing) {
+        tGbOutputsView outputs;
+
+        gb_bridge_outputs(g->bridge, &outputs);
+        gb_draw_set_outputs(&outputs);
+    }
 }
 
 static void gb_sync_effect(void * user) {
@@ -949,36 +970,56 @@ static void gb_panel_frame(void * user, int pixelWidth, int pixelHeight) {
     gb_draw_frame(pixelWidth, pixelHeight);
 }
 
-static bool gb_panel_click(void * user, double x, double y) {
+// True when it took hold of something a drag moves: the Trim bar
+static bool gb_panel_press(void * user, double x, double y) {
     tGbEditRequest request;
 
     if (gb_draw_click(x, y, &request) == false) {
         return false;
     }
     gb_on_edit(user, &request);
+    return request.which == eGbEditTrim;
+}
+
+static bool gb_panel_keeps_pointer(void * user) {
+    (void)user;
     return true;
 }
 
+static void gb_panel_drag(void * user, double x, double y) {
+    tGbEditRequest request;
+
+    (void)y;
+
+    if (gb_draw_drag(x, &request)) {
+        gb_on_edit(user, &request);
+    }
+}
+
 static const tSynthLibPanel gPanelEffect     = {
-    .canvasWidth = GB_CANVAS_W,
-    .init        = gb_draw_init,
-    .sync        = gb_sync_effect,
-    .frame       = gb_panel_frame,
-    .click       = gb_panel_click,
-    .pointer     = gb_draw_set_mouse,
-    .key         = gb_draw_key,
-    .menuActive  = gb_draw_menu_active,
+    .canvasWidth  = GB_CANVAS_W,
+    .init         = gb_draw_init,
+    .sync         = gb_sync_effect,
+    .frame        = gb_panel_frame,
+    .press        = gb_panel_press,
+    .keepsPointer = gb_panel_keeps_pointer,
+    .dragTo       = gb_panel_drag,
+    .pointer      = gb_draw_set_mouse,
+    .key          = gb_draw_key,
+    .menuActive   = gb_draw_menu_active,
 };
 
 static const tSynthLibPanel gPanelInstrument = {
-    .canvasWidth = GB_CANVAS_W,
-    .init        = gb_draw_init,
-    .sync        = gb_sync_instrument,
-    .frame       = gb_panel_frame,
-    .click       = gb_panel_click,
-    .pointer     = gb_draw_set_mouse,
-    .key         = gb_draw_key,
-    .menuActive  = gb_draw_menu_active,
+    .canvasWidth  = GB_CANVAS_W,
+    .init         = gb_draw_init,
+    .sync         = gb_sync_instrument,
+    .frame        = gb_panel_frame,
+    .press        = gb_panel_press,
+    .keepsPointer = gb_panel_keeps_pointer,
+    .dragTo       = gb_panel_drag,
+    .pointer      = gb_draw_set_mouse,
+    .key          = gb_draw_key,
+    .menuActive   = gb_draw_menu_active,
 };
 
 // `inst` IS NULL only on a VST3 host that never connected processor and controller while two copies

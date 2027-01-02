@@ -48,6 +48,7 @@ static void gb_resolve_pending_midi(tGbBridge * self);
 static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info);
 static void gb_publish_latency_breakdown(tGbBridge * self);
 static void gb_publish_status(tGbBridge * self, const float *const * out, int32_t frames, double fill, float gain);
+static void gb_look_again(tGbBridge * self);
 static void gb_publish_waiting(tGbBridge * self, bool waiting, const char * name);
 static bool gb_resolve_slot(const tDeviceInfo * list, uint32_t count, int slot, bool plays, tDeviceInfo * out);
 static void gb_retune(tGbBridge * self);
@@ -68,7 +69,7 @@ static void gb_device_list_changed(void * user) {
 
     gb_device_list_invalidate();
     atomic_store(&self->deviceListChanged, true);
-    gb_request_device(self);
+    gb_look_again(self);
     gb_send_message(self, "gbTitles", 1);      // notes §78 - the host's own panel lists the names too
 }
 
@@ -304,6 +305,12 @@ void gb_wake_worker(tGbBridge * self) {
 }
 
 void gb_request_device(tGbBridge * self) {
+    atomic_store(&self->deviceAsked, true);
+    gb_look_again(self);
+}
+
+// Nothing asked for: what is open may well stay as it is (notes §81)
+static void gb_look_again(tGbBridge * self) {
     atomic_store(&self->lastDeviceRequestMs, capture_bridge_now_ms());
     atomic_store(&self->deviceDirty, true);
     gb_wake_worker(self);
@@ -502,9 +509,15 @@ static void gb_turn_direction(tGbBridge * self) {
 
     pthread_mutex_unlock(&self->audio.configLock);
 
+    pthread_mutex_lock(&self->outputsLock);
+    bool listed     = plays && (self->outputs.count > 0);
+
+    pthread_mutex_unlock(&self->outputsLock);
+
     atomic_store(&self->savedDevicePending, remembered);
     atomic_store(&self->deviceParamSeen, true);          // a slot that arrives now is a choice, not a restore
-    atomic_store(&self->wantedDevice, remembered ? -1 : 0);
+    atomic_store(&self->outputsFollow, true);
+    atomic_store(&self->wantedDevice, (remembered || listed) ? -1 : 0);
     atomic_store(&self->wantedRate, 0.0);
     atomic_store(&self->wantedFrames, 0);
     atomic_store(&self->wantedChannels, 0);
@@ -512,7 +525,7 @@ static void gb_turn_direction(tGbBridge * self) {
     self->tellPanel          = true;
     synthlib_log_line("role: %s - %s", plays ? "PLAY OUT" : "CAPTURE", remembered ? "back to its own device" : "no device chosen for it yet");
 
-    if (!remembered) {
+    if (!remembered && !listed) {
         gb_publish_waiting(self, false, NULL);
         gb_send_message(self, "gbDeviceSlot", 0);
     }
@@ -532,6 +545,127 @@ static void gb_tell_settings(tGbBridge * self, const tDeviceSettings * settings)
 
     if (settings->rate > 0.0) {
         gb_send_message(self, "gbRate", (int)settings->rate);
+    }
+}
+
+// notes §81 - which device to play out of. True: the one that is open stays as it is, and there is nothing to do
+static bool gb_follow_outputs(tGbBridge * self, const tDeviceInfo * list, uint32_t count, int * index) {
+    bool                asked  = atomic_exchange(&self->deviceAsked, false);
+    bool                chosen = atomic_exchange(&self->outputChosen, false);
+    bool                moved  = atomic_exchange(&self->outputsMoved, false);
+    const tDeviceInfo * best   = NULL;
+    const tDeviceInfo * open   = NULL;
+
+    atomic_store(&self->outputReturned, false);
+
+    if (!self->selectorPlays) {
+        return false;
+    }
+
+    if (chosen) {
+        atomic_store(&self->outputsFollow, *index > 0);
+        return false;
+    }
+
+    if (!atomic_load(&self->outputsFollow)) {
+        return false;
+    }
+
+    for (uint32_t i = 0; atomic_load(&self->audio.running) && (i < count); i++) {
+        if ((list[i].id == self->openId) && (list[i].outputChannels > 0)) {
+            open = &list[i];
+        }
+    }
+
+    pthread_mutex_lock(&self->outputsLock);
+    gb_outputs_refresh(&self->outputs, list, count);
+    (void)gb_outputs_best(&self->outputs, list, count, &best);
+    pthread_mutex_unlock(&self->outputsLock);
+
+    if (best == NULL) {
+        if ((self->deviceSelector[0] == '\0') && (*index != 0)) {
+            atomic_store(&self->wantedDevice, 0);
+            *index = 0;
+            gb_send_message(self, "gbDeviceSlot", 0);
+        }
+        return false;       // what the project names is waited for, as in Capture
+    }
+
+    if ((open != NULL) && (open != best) && !moved && atomic_load(&self->hostPlaying)) {
+        synthlib_log_line("'%s' is back and preferred to '%s' - taken when the host stops", best->name, open->name);
+        atomic_store(&self->outputReturned, true);
+        best = open;
+    }
+    int slot = gb_slot_for_uid(true, best->uid);
+
+    if (slot < 0) {
+        return false;
+    }
+    atomic_store(&self->deviceListChanged, false);
+    atomic_store(&self->savedDevicePending, false);
+    gb_publish_waiting(self, false, NULL);
+
+    if (slot != *index) {
+        atomic_store(&self->wantedDevice, slot);
+        *index = slot;
+        gb_send_message(self, "gbDeviceSlot", slot);
+    }
+
+    if ((best == open) && !asked) {
+        self->appliedDevice = slot;
+        return true;
+    }
+
+    if (strcmp(best->uid, self->deviceSelector) != 0) {
+        synthlib_log_line("playing out: taking '%s', the most preferred that is connected", best->name);
+        self->tellPanel = true;
+    }
+    return false;
+}
+
+// One picked by hand goes above every other that is connected
+static void gb_prefer_output(tGbBridge * self, const tDeviceInfo * device, const tDeviceInfo * list, uint32_t count) {
+    pthread_mutex_lock(&self->outputsLock);
+    gb_outputs_prefer(&self->outputs, device->uid, device->name, list, count);
+    gb_outputs_save(&self->outputs);
+    pthread_mutex_unlock(&self->outputsLock);
+}
+
+void gb_bridge_outputs(tGbBridge * self, tGbOutputsView * view) {
+    pthread_mutex_lock(&self->outputsLock);
+    view->list     = self->outputs;
+    pthread_mutex_unlock(&self->outputsLock);
+    view->returned = atomic_load(&self->outputReturned);
+}
+
+static void gb_change_outputs(tGbBridge * self, int i, int by) {
+    pthread_mutex_lock(&self->outputsLock);
+    bool changed = (by == 0) ? gb_outputs_forget(&self->outputs, i) : gb_outputs_move(&self->outputs, i, by);
+
+    if (changed) {
+        gb_outputs_save(&self->outputs);
+    }
+    pthread_mutex_unlock(&self->outputsLock);
+
+    if (changed && (by != 0)) {
+        atomic_store(&self->outputsMoved, true);
+        gb_look_again(self);
+    }
+}
+
+void gb_bridge_output_move(tGbBridge * self, int i, int by) {
+    gb_change_outputs(self, i, by);
+}
+
+void gb_bridge_output_forget(tGbBridge * self, int i) {
+    gb_change_outputs(self, i, 0);
+}
+
+void gb_bridge_transport(tGbBridge * self, bool playing) {
+    bool was = atomic_exchange(&self->hostPlaying, playing);
+
+    if (was && !playing && atomic_exchange(&self->outputReturned, false)) {
+        gb_look_again(self);
     }
 }
 
@@ -582,6 +716,11 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
         pthread_mutex_unlock(&self->audio.configLock);
         gb_publish_waiting(self, false, NULL);
         synthlib_log_line("role: ALIGN - no device opened (slot %d kept for a return to Capture)", index);
+        return;
+    }
+    bool picked = atomic_load(&self->outputChosen);
+
+    if (gb_follow_outputs(self, list, count, &index)) {
         return;
     }
     synthlib_log_line("reconfigure: slot %d, saved uid '%s'", index, self->deviceSelector);
@@ -654,7 +793,7 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
     // when the reconfigure is a genuine device change or a close, where the restore is right.
     self->audio.keepSettingsFor = found ? chosen.id : 0;
 
-    double   heldFrom   = capture_bridge_now_ms();
+    double heldFrom = capture_bridge_now_ms();
 
     self->audio.openUnlockedMs  = 0.0;
     pthread_mutex_lock(&self->audio.configLock);
@@ -667,6 +806,11 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
         if (gb_open_capture_locked(self, &chosen)) {
             snprintf(self->deviceSelector, sizeof(self->deviceSelector), "%s", chosen.uid);
             self->appliedDevice = index;
+            self->openId        = chosen.id;
+
+            if (picked && self->selectorPlays) {
+                gb_prefer_output(self, &chosen, list, count);
+            }
         } else {
             self->audio.running = false;
             synthlib_log_line("open failed - selection unchanged, staying closed");
@@ -1116,6 +1260,9 @@ tGbBridge * gb_bridge_create(bool instrument) {
     pthread_mutex_init(&self->reconfigLock, NULL);
     pthread_mutex_init(&self->wakeMutex, NULL);
     pthread_mutex_init(&self->midiNameLock, NULL);
+    pthread_mutex_init(&self->outputsLock, NULL);
+    gb_outputs_load(&self->outputs);
+    atomic_store(&self->outputsFollow, true);
     pthread_cond_init(&self->wakeCond, NULL);
     memset(self->lastWire, 0xFF, sizeof(self->lastWire));    // -1 throughout: nothing sent yet
     self->lastWireDestination = -1;
@@ -1135,6 +1282,7 @@ void gb_bridge_destroy(tGbBridge * self) {
     pthread_cond_destroy(&self->wakeCond);
     pthread_mutex_destroy(&self->wakeMutex);
     pthread_mutex_destroy(&self->midiNameLock);
+    pthread_mutex_destroy(&self->outputsLock);
     capture_bridge_free(&self->audio);
     pthread_mutex_destroy(&self->reconfigLock);
 
@@ -1256,6 +1404,7 @@ void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sa
 
             if (!restoring) {
                 atomic_store(&self->savedDevicePending, false);
+                atomic_store(&self->outputChosen, true);
                 atomic_store(&self->deviceChosenByHand, true);   // notes §72 - a fresh instance's first pick too
             }
             atomic_store(&self->wantedDevice, wanted);

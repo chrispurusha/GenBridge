@@ -15,6 +15,7 @@ SOURCES=(
     "$HERE/plugin/gbBridge.c"
     "$HERE/plugin/gbMeasure.c"
     "$HERE/plugin/gbState.c"
+    "$HERE/plugin/gbOutputs.c"
     "$HERE/plugin/gbStatus.c"
     "$HERE/plugin/gbMidi.c"
     "$HERE/plugin/gbAlign.c"

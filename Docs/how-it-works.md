@@ -210,6 +210,7 @@ variants, a parameter description, and what a block, a note or a saved state tur
 GenBridge *does* is in `plugin/gbBridge.c` (which device, its settings, MIDI and the parameters; the device, ring and clock themselves are
 SynthLib's `audio/captureBridge.c`),
 `plugin/gbMeasure.c` (the round-trip measurement), `plugin/gbState.c` (the saved format),
+`plugin/gbOutputs.c` (which device to play out of, in order of preference),
 `plugin/gbParams.c` (what the parameters are) and `plugin/gbDraw.c` (the panel), which is also what lets
 the same code be read - and in places shared - by the sibling projects. The rule is simple enough to
 apply while writing: if a piece of code would still make sense in a command line tool, it does not

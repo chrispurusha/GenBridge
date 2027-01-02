@@ -29,6 +29,7 @@ extern "C" {
 
 #include "device.h"
 #include "gbAlign.h"
+#include "gbOutputs.h"
 #include "gbParams.h"
 
 // The editor's contents, drawn through SynthLib's renderer - the same render_rectangle(),
@@ -59,6 +60,9 @@ typedef enum {
     eGbEditRole,          // the effect: capture a device, or align a recording (params notes §6)
     eGbEditExtraLatency,
     eGbEditRealign,       // a button, not a parameter
+    eGbEditOutputUp,      // likewise, `normalized` being the place in the list (notes §32)
+    eGbEditOutputDown,
+    eGbEditOutputForget,
 } tGbEdit;
 
 typedef struct {
@@ -84,6 +88,7 @@ void gb_draw_frame(int pixelWidth, int pixelHeight);
 // Hit test in LOGICAL units. Returns true when something was hit; request describes what the host
 // should be told.
 bool gb_draw_click(double x, double y, tGbEditRequest * request);
+bool gb_draw_drag(double x, tGbEditRequest * request);      // the Trim bar held since the click - trim.h notes §2
 
 // Where the pointer is, in canvas coordinates. Fed by the view on every move so an open drop-down
 // can highlight the item under it; harmless to call when no menu is open.
@@ -108,6 +113,7 @@ typedef struct {
 } tGbDrawAlign;
 
 void gb_draw_set_align(const tGbDrawAlign * align);
+void gb_draw_set_outputs(const tGbOutputsView * outputs);     // playing out only
 
 #ifdef __cplusplus
 }

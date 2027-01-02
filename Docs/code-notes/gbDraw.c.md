@@ -328,3 +328,9 @@ the buffer alone. "filter" moved to the fourth column to give it room.
 `gbHelp.h` has the words, by section and label, and `tip()` says them for each thing as it is drawn. The figures say what a good one
 looks like. A rectangle is a fixed width, as one that moves with its text restarts the wait. A click sends it away at once, as no
 release is told of. Help > Tooltips or the `?` key turns them off; kept in the prefs as `tooltips`.
+
+## 32. The order of preference (2027-01-02)
+
+Below the figures, playing out only: the effect's canvas is as tall as the instrument's and was empty there. Eight rows fit, which is
+`GB_OUTPUTS_MAX`. The buttons are not parameters, so they go to the bridge, not through the host. Forget is there only for a device
+that is not connected: forgetting the one in use would have to mean moving the sound.

@@ -3,3 +3,4 @@
 build/
 tools/vst3host
 tools/vst3check
+tools/outputsTest

@@ -197,3 +197,9 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
 - [ ] **GenBridge Clock (2027-01-02).** Docs/playing-out.md. `./do-clock install` (password; all sound stops for some seconds): does this macOS load it, signed ad hoc? It ends with the two devices found and
   the clock's steadiness. `build/GenBridge\ Clock/clockTest --loop` plays and listens (may ask for the microphone). Then Live on GenBridge Clock: GenBridge on Main to the card; and instead, GenBridge Monitor from
   GenBridge Clock Return to the card, with the metronome heard and no gaps; change Live's rate with the Monitor running; unplug the card while Live plays. So far only loaded by hand.
+
+- [ ] **Order of preference, playing out (2027-01-02).** Docs/playing-out.md, "More than one device"; gbBridge notes §81. In Live: choose the card, then the headphones or speakers, and
+  move the card Up. Unplug it while playing: the other takes over. Plug it back: nothing moves until Live stops, then the card plays. Save, reopen with and without the card. Checked so
+  far only from `tools/vst3check --order`, with a made-up device over the Mac's speakers.
+- [ ] **The Trim bars (2027-01-02).** GenBridge and GenBridge Monitor: no snap near 0 dB; double-click goes to 0 dB; a drag can run past the ends. In Live, does a double-click on the plug-in's
+  Trim still reach it, and is the drag recorded as automation?

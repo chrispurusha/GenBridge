@@ -46,7 +46,21 @@ What to look at:
 
 Hardware inputs come in the same way, the other way round: a **GenBridge** on an audio track with the Role *Capture a device*. See [Recording in Live](live-recording-setup.md).
 
-**Exporting** works as always: the file gets the mix, and the card is silent meanwhile. **If the device is missing or unplugged**, the mix goes to Live's own device until it is back.
+**Exporting** works as always: the file gets the mix, and the card is silent meanwhile. **If the device is missing or unplugged**, the next one in the order of preference takes over, and if there is none, the mix goes to Live's own device until one is back.
+
+### More than one device
+
+<img src="images/play-out-order.png" width="470" alt="The order of preference at the bottom of the panel: RME Fireface UCX, not connected; MacBook Pro Speakers, in use; Studio Dock, not connected. Each has its buttons Up, Down and Forget">
+
+Every **Device** you choose is remembered at the bottom of the panel, and GenBridge plays out of the first that is connected. So with a card in the studio and headphones on the move, the same project finds its way.
+
+- Choosing a Device puts it above every other connected one. **Up** and **Down** change the order, at once, even while playing.
+- When the one in use is unplugged, the next takes over within a second.
+- When a more preferred one is back, it is taken as soon as you stop Live, so the sound is never moved while you play.
+- Only devices you have chosen are in the list: one you never chose is never used. Up to eight are kept.
+- Each keeps its own Rate, Buffer, Output and Trim. **Forget** takes one that is not connected off the list.
+- A project keeps its own order. A new GenBridge starts with the last one used.
+- To play out of nothing, choose *None*.
 
 ## With GenBridge Clock and GenBridge Monitor
 
@@ -94,7 +108,8 @@ They are apart so that a DAW never finds its own output among its inputs, where 
 | What you see or hear | What to do |
 |---|---|
 | Nothing from the card, and GenBridge says *choose a Device* | Choose the **Device**. Until then the DAW plays the track itself |
-| *waiting for ...* | The device is unplugged or switched off. It starts by itself when it is back |
+| *none of the devices below is connected* | They are unplugged or switched off. It starts by itself when one is back |
+| It plays out of the wrong device | The first connected one in the order of preference is used. Move yours **Up** |
 | *bypassed* | Switch the plug-in on in the DAW |
 | Everything twice, slightly apart | Two ways at once. Use GenBridge on the main track, or GenBridge Monitor, not both |
 | The DAW's main volume does nothing | It comes after the plug-in. Use GenBridge's **Trim** |

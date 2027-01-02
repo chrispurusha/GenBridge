@@ -262,6 +262,12 @@ static void panel_frame(void * user, int pixelWidth, int pixelHeight) {
     gm_draw_frame(&gConfig, gRunning, gDisplayPaused, pixelWidth, pixelHeight);
 }
 
+static void apply_trims(void) {
+    gm_engine_set_trim(gConfig.trim);
+    gm_engine_set_input_trim(gConfig.inTrim);
+    gm_settings_save(&gConfig, gRunning);
+}
+
 static bool panel_click(void * user, double x, double y) {
     (void)user;
 
@@ -271,9 +277,7 @@ static bool panel_click(void * user, double x, double y) {
             return true;
 
         case eGmEditTrim:
-            gm_engine_set_trim(gConfig.trim);
-            gm_engine_set_input_trim(gConfig.inTrim);
-            gm_settings_save(&gConfig, gRunning);
+            apply_trims();
             return true;
 
         case eGmEditRun:
@@ -299,6 +303,20 @@ static bool panel_click(void * user, double x, double y) {
     }
 }
 
+static bool panel_keeps_pointer(void * user) {
+    (void)user;
+    return true;
+}
+
+static void panel_drag(void * user, double x, double y) {
+    (void)user;
+    (void)y;
+
+    if (gm_draw_drag(&gConfig, x)) {
+        apply_trims();
+    }
+}
+
 static void turn_tooltips(void) {
     tooltip_turn(!tooltip_on());
     prefs_set_int("tooltips", tooltip_on() ? 1 : 0);
@@ -320,7 +338,9 @@ static const tSynthLibPanel gPanel = {
     .init        = gm_draw_init,
     .sync        = NULL,
     .frame       = panel_frame,
-    .click       = panel_click,
+    .press       = panel_click,
+    .keepsPointer = panel_keeps_pointer,
+    .dragTo      = panel_drag,
     .pointer     = gm_draw_set_mouse,
     .key         = panel_key,
     .menuActive  = gm_draw_menu_active,

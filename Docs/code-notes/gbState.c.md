@@ -211,3 +211,9 @@ Helix, both reopen as Analog Keys: the UID was in the file, but nothing told the
 A SECOND READER OF ONE FORMAT, deliberately not a second parser of it: this reads far enough to
 recover what a panel has to show and nothing else, and it shares next_line(), line_key() and
 copy_field() with the parser above so the two cannot disagree about where a line ends.
+
+## 22. the order of preference (2027-01-02)
+
+`prefer=uid<tab>name`, one line each, most preferred first, written in every role and ahead of `active=`. New keys, which an older build
+skips. A project without any starts with the device it plays out of, then the Mac's own list. `playsnone=1`: None was chosen, as
+`active=` keeps naming the last device.

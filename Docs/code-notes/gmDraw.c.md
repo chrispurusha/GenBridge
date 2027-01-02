@@ -27,11 +27,10 @@ Drawn in dB, -60 to 0. A linear bar shows a guitar at a sensible level as a sliv
 
 See gmEngine notes §4. Shown so a Buffer setting that did not take effect explains itself.
 
-## 6. trim snapping (`gm_draw_click()`)
+## 6. the trims (`click_trim()`)
 
-A click within 2% of 0 dB on the bar sets exactly 0 dB, so unity is easy to get back to by eye. The bar is the
-plug-in's scale (poc/trim.h): -48 dB to +12 dB in decibels, its bottom silent (2026-10-16 - it was silence to
-+6 dB, linear in gain; CT wanted more than +6 dB of boost).
+On the plug-in's scale and with its bar: `trim.h.md` §1 and §2. A click near 0 dB used to jump to it, which put the values around it
+out of reach; since 2027-01-02 a double-click goes to 0 dB instead (owner).
 
 ## 7. the Display toggle (`display_button()`)
 

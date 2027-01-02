@@ -45,5 +45,6 @@ void gm_draw_set_notice(const char * text);
 void gm_draw_frame(const tGmConfig * config, bool running, bool displayPaused, int pixelWidth, int pixelHeight);
 // Edits config in place and says what kind of change it was.
 tGmEdit gm_draw_click(tGmConfig * config, bool running, double x, double y);
+bool gm_draw_drag(tGmConfig * config, double x);      // true: a trim held since the click has moved
 
 #endif // GM_DRAW_H

@@ -60,6 +60,8 @@ For a DAW set to one device or one sample rate, and speakers on another:
 2. Choose the **Device**, and the **Output** pair. The DAW's own output goes silent, and the mix comes from that device.
 3. Set the level with **Trim**: the DAW's main volume comes after the plug-in.
 
+Every device you choose is remembered in order of preference: GenBridge plays out of the first that is connected, and moves to the next when one is unplugged.
+
 [Playing out of another device](Docs/playing-out.md) has the whole of it: the other way, which carries the metronome and the cue too, the optional GenBridge Clock, and what to do when something is wrong.
 
 ### Audio from the host

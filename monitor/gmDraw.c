@@ -38,7 +38,7 @@
 #include "utilsGraphics.h"
 #include "tooltip.h"
 #include "gmInsert.h"
-#include "trim.h"        // the trim's law, shared with the plug-in
+#include "trimBar.h"     // and trim.h, the trim's law, shared with the plug-in
 
 #define FONT_PATH            "/System/Library/Fonts/Supplemental/Arial.ttf"
 #define FONT_PRELOAD_SIZE    (16.0)
@@ -318,18 +318,24 @@ static void draw_trim(double y, const char * name, double gain) {
     tip_row(y - 4.0, 22.0, "ROW", name);
 }
 
-// notes §6 - a click on a trim's bar, snapping to unity near 0 dB so it is easy to get back to
-static bool click_trim(double y, double px, double py, double * gain) {
+// notes §6 - a press on a trim's bar
+static tTrimBar gTrimBar;
+
+static bool click_trim(int bar, double y, double px, double py, double * gain) {
     tRectangle track = trim_track_at(y);
 
     if (!hit((tRectangle){{track.coord.x, track.coord.y - 4.0}, {track.size.w, track.size.h + 8.0}}, px, py)) {
         return false;
     }
-    double     frac  = (px - track.coord.x) / track.size.w;
-
-    frac  = (frac < 0.0) ? 0.0 : ((frac > 1.0) ? 1.0 : frac);
-    *gain = (fabs(frac - trim_unity()) < 0.02) ? 1.0 : (double)trim_gain(frac);
+    *gain = (double)trim_gain(trim_bar_press(&gTrimBar, bar, track.coord.x, track.size.w, px, seconds_now()));
     return true;
+}
+
+bool gm_draw_drag(tGmConfig * config, double x) {
+    if (gTrimBar.held) {
+        *((gTrimBar.bar == 1) ? &config->inTrim : &config->trim) = (double)trim_gain(trim_bar_at(&gTrimBar, x));
+    }
+    return gTrimBar.held;
 }
 
 static void row(tRow which, const char * label, const char * value) {
@@ -626,7 +632,7 @@ tGmEdit gm_draw_click(tGmConfig * config, bool running, double x, double y) {
         return eGmEditDisplay;
     }
 
-    if (click_trim(trim_y(), x, y, &config->inTrim) || click_trim(out_trim_y(), x, y, &config->trim)) {
+    if (click_trim(1, trim_y(), x, y, &config->inTrim) || click_trim(2, out_trim_y(), x, y, &config->trim)) {
         return eGmEditTrim;
     }
 

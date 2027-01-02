@@ -36,6 +36,7 @@
 #include "device.h"
 #include "gbBridge.h"
 #include "gbMidi.h"
+#include "gbOutputs.h"
 #include "gbParams.h"
 
 // ── The tunings ─────────────────────────────────────────────────────────────
@@ -306,6 +307,17 @@ struct tGbBridge {
     char            otherSelector[DEVICE_UID_LEN];
     bool            selectorPlays;
     bool            tellPanel;                 // the worker's: the next open sends the device's own settings to the panel
+    // gbBridge.c notes §81 - playing out: the devices in order of preference
+    pthread_mutex_t outputsLock;               // around the list only; taken inside configLock, never the other way
+    tGbOutputs      outputs;
+    _Atomic bool    outputsFollow;             // false: None was chosen
+    _Atomic bool    outputsMoved;              // the order changed by hand, so act on it at once
+    _Atomic bool    outputReturned;            // a more preferred one is back, and the host is playing
+    _Atomic bool    outputChosen;              // the slot wanted is one picked by hand
+    _Atomic bool    deviceAsked;               // something was asked for, not only looked at
+    _Atomic bool    hostPlaying;
+    AudioObjectID   openId;                    // the worker's: the device that is open
+
     _Atomic int     appliedFirst;              // what the open device starts at; -1 before one is
 
     // THE BLOB THE HOST LAST ASKED FOR, kept so the wrapper has something to point at. A

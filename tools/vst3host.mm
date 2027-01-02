@@ -146,6 +146,7 @@ static void usage(void) {
             "usage: vst3host <plugin.vst3> [--seconds N] [--shot out.png] [--size WxH] [--click X,Y]\n"
             "  --audio N     which audio class to load when the plug-in registers several (default 0)\n"
             "  --state FILE  load FILE as the saved state and run the plug-in in real time, so its figures live\n"
+            "  --gap S       seconds between two --click, 0.5 if not given; 0.2 makes a double-click\n"
             "  --click X,Y   send a mouse-down to the plug-in's view at canvas point X,Y before the\n"
             "                shot, so a drop-down or other click-driven state can be captured\n"
             "  --seconds N   quit after N seconds (default: run until the window is closed)\n"
@@ -166,6 +167,7 @@ int main(int argc, const char ** argv) {
     int          audioIndex = 0;    // which audio class to load, in registration order
     int          audioSeen   = 0;
     double       clickX[4]  = { -1.0, -1.0, -1.0, -1.0 };
+    double       gap        = 0.5;          // seconds between two clicks
     double       clickY[4]  = { -1.0, -1.0, -1.0, -1.0 };
     int          clicks     = 0;
     const char * statePath  = nullptr;
@@ -192,6 +194,8 @@ int main(int argc, const char ** argv) {
             if (seconds <= 0.0) {
                 seconds = 3.0;
             }
+        } else if ((strcmp(argv[i], "--gap") == 0) && ((i + 1) < argc)) {
+            gap = atof(argv[++i]);
         } else if ((strcmp(argv[i], "--size") == 0) && ((i + 1) < argc)) {
             sscanf(argv[++i], "%dx%d", &wantW, &wantH);
         } else {
@@ -400,7 +404,7 @@ int main(int argc, const char ** argv) {
             double cx = clickX[c];
             double cy = clickY[c];
 
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((0.5 + (0.5 * c)) * NSEC_PER_SEC)),
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((0.5 + (gap * c)) * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 NSView * target = [[container subviews] firstObject];
 
@@ -452,13 +456,8 @@ int main(int argc, const char ** argv) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                                              (int64_t)((seconds - 0.25) * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{
-                    NSRect  f   = [window frame];
-                    NSRect  c   = [window contentRectForFrameRect:f];
-                    CGFloat top = NSMaxY([[NSScreen mainScreen] frame]) - NSMaxY(c);
-                    NSString * cmd = [NSString stringWithFormat:
-                                      @"/usr/sbin/screencapture -x -R %d,%d,%d,%d '%s'",
-                                      (int)c.origin.x, (int)top, (int)c.size.width, (int)c.size.height,
-                                      shotPath];
+                    // By window, so nothing lying over it is in the picture
+                    NSString * cmd = [NSString stringWithFormat:@"/usr/sbin/screencapture -x -o -l %ld '%s'", (long)[window windowNumber], shotPath];
 
                     system([cmd UTF8String]);
                 });
