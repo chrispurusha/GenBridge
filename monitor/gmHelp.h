@@ -24,7 +24,7 @@
 
 // *INDENT-OFF*
 static const tSynthLibHelp kGmHelp[] = {
-    {"INPUT", "Input", "The device to listen to. Only what it puts on the channels below is heard."},
+    {"INPUT", "Input", "The device to listen to. Only what it puts on the channels below is heard. GenBridge Clock Return is what a DAW plays to GenBridge Clock."},
     {"INPUT", "Channels", "Which of the input's channels to take, numbered as on the device."},
     {"INPUT", "Format", "Mono takes one channel and sends it to both sides, Stereo takes a pair."},
     {"INPUT", "Rate", "The rate to run the input at. Left as the device is, it works too: the two ends need not match."},

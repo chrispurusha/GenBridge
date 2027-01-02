@@ -234,6 +234,7 @@ static tGmPlugin gPlugins[GM_PLUGIN_MAX];
             current     = maker;
         }
     }
+
     [menu popUpMenuPositioningItem:current atLocation:NSEvent.mouseLocation inView:nil];
 }
 
@@ -369,7 +370,6 @@ static const tSynthLibPanel gPanel = {
         memset(&gConfig.plugin, 0, sizeof(gConfig.plugin));
         gm_settings_save(&gConfig, gRunning);
     }
-
     NSRect rect = NSMakeRect(0, 0, GM_CANVAS_W, GM_CANVAS_H);
 
     self.window = [[NSWindow alloc] initWithContentRect:rect
@@ -404,6 +404,16 @@ static const tSynthLibPanel gPanel = {
     return YES;
 }
 
+- (void)openGuide:(id)sender {
+    (void)sender;
+    synthlib_open_url("https://github.com/chrispurusha/GenBridge/blob/main/Docs/playing-out.md#with-genbridge-clock-and-genbridge-monitor");
+}
+
+- (void)openReadme:(id)sender {
+    (void)sender;
+    synthlib_open_url("https://github.com/chrispurusha/GenBridge#genbridge-monitor");
+}
+
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
     gm_settings_save(&gConfig, gRunning);
@@ -436,6 +446,14 @@ static void build_menu(void) {
     [windowMenu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
     windowItem.submenu = windowMenu;
     [bar addItem:windowItem];
+
+    NSMenuItem * helpItem   = [[NSMenuItem alloc] init];
+    NSMenu *     helpMenu   = [[NSMenu alloc] initWithTitle:@"Help"];
+
+    [helpMenu addItemWithTitle:@"Guide: Hearing a DAW Through GenBridge Clock..." action:@selector(openGuide:) keyEquivalent:@""];
+    [helpMenu addItemWithTitle:@"Guide: Using GenBridge Monitor..." action:@selector(openReadme:) keyEquivalent:@""];
+    helpItem.submenu   = helpMenu;
+    [bar addItem:helpItem];
 
     NSApp.mainMenu = bar;
 }

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="276" viewBox="0 0 900 276" role="img" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>The DAW plays to GenBridge Clock, and GenBridge Monitor takes it from GenBridge Clock Return to the sound card</title>
+<defs><marker id="sound" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#2f78c4"/></marker><marker id="quiet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#9aa5b1"/></marker></defs>
+<rect width="900" height="276" rx="14" fill="#f7f8fa"/>
+<rect x="24" y="92" width="164" height="92" rx="9" fill="#ffffff" stroke="#aab4c0" stroke-width="1.5"/>
+<text x="106.0" y="124.0" font-size="15" fill="#1d2733" font-weight="600" text-anchor="middle">Ableton Live</text>
+<text x="106.0" y="143.0" font-size="13" fill="#5b6877" font-weight="400" text-anchor="middle">everything it plays,</text>
+<text x="106.0" y="162.0" font-size="13" fill="#5b6877" font-weight="400" text-anchor="middle">metronome and cue too</text>
+<rect x="232" y="24" width="224" height="228" rx="12" fill="#eceff3" stroke="#c9d0d8" stroke-width="1.5"/>
+<text x="248" y="49" font-size="15" fill="#1d2733" font-weight="600" text-anchor="start">GenBridge Clock</text>
+<rect x="250" y="62" width="188" height="68" rx="9" fill="#dcebfb" stroke="#2f78c4" stroke-width="1.5"/>
+<text x="344.0" y="91.5" font-size="15" fill="#1d2733" font-weight="600" text-anchor="middle">GenBridge Clock</text>
+<text x="344.0" y="110.5" font-size="13" fill="#5b6877" font-weight="400" text-anchor="middle">Live's output</text>
+<rect x="250" y="166" width="188" height="68" rx="9" fill="#dcebfb" stroke="#2f78c4" stroke-width="1.5"/>
+<text x="344.0" y="195.5" font-size="15" fill="#1d2733" font-weight="600" text-anchor="middle">GenBridge Clock Return</text>
+<text x="344.0" y="214.5" font-size="13" fill="#5b6877" font-weight="400" text-anchor="middle">Monitor's input</text>
+<rect x="508" y="154" width="164" height="92" rx="9" fill="#dcebfb" stroke="#2f78c4" stroke-width="1.5"/>
+<text x="590.0" y="186.0" font-size="15" fill="#1d2733" font-weight="600" text-anchor="middle">GenBridge Monitor</text>
+<text x="590.0" y="205.0" font-size="13" fill="#5b6877" font-weight="400" text-anchor="middle">matches the two clocks</text>
+<text x="590.0" y="224.0" font-size="13" fill="#5b6877" font-weight="400" text-anchor="middle">and rates</text>
+<rect x="716" y="154" width="160" height="92" rx="9" fill="#ffffff" stroke="#aab4c0" stroke-width="1.5"/>
+<text x="796.0" y="186.0" font-size="15" fill="#1d2733" font-weight="600" text-anchor="middle">Your sound card</text>
+<text x="796.0" y="205.0" font-size="13" fill="#5b6877" font-weight="400" text-anchor="middle">its own rate and clock</text>
+<text x="796.0" y="224.0" font-size="13" fill="#5b6877" font-weight="400" text-anchor="middle">what you hear</text>
+<path d="M188 112 L244 112" fill="none" stroke="#2f78c4" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#sound)"/>
+<path d="M344 130 L344 160" fill="none" stroke="#2f78c4" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#sound)"/>
+<path d="M438 200 L502 200" fill="none" stroke="#2f78c4" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#sound)"/>
+<path d="M672 200 L710 200" fill="none" stroke="#2f78c4" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#sound)"/>
+</svg>

@@ -76,3 +76,11 @@ and sets only what reaches the output. Same scale as the output trim (poc/trim.h
 live. With Helix Native in the path it scales what is handed to it; without, there is nothing between the two
 trims, so it simply multiplies into the output gain. The In meter shows the device's level before either trim.
 
+## 10. a rate that moves while it runs (`rate_moved()`, 2027-01-02)
+
+A device's rate can be changed by whoever else uses it, and GenBridge Clock Return's changes with the DAW's. The ratio was set when the devices were opened, so the sound broke up until Stop and Start. Looked at
+every two seconds; the devices are opened again at what they now have. An input's old rate is then no longer put back on Stop: the new one is somebody else's choice.
+
+## 11. GenBridge Clock to itself (2027-01-02)
+
+Its return as the input and the clock as the output is a loop that grows until it howls. Refused, with the words on the panel.

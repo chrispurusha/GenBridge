@@ -26,6 +26,7 @@ opens the device itself, and hands its audio to the track it is on.
 - It also works the other way: last on the main track, it **plays the mix out** of a device of its own, at that device's rate and on its clock, whatever the DAW itself is set to.
 - **GenBridge Instrument** also sends MIDI out, so a hardware synth can be played from a clip and recorded back. It measures how late the synth answers, for the host to compensate.
 - **GenBridge Monitor**, an application, plays one device through another with no DAW.
+- **GenBridge Clock**, optional and for the Mac, is a sound device with no hardware for a DAW to run from, so the DAW does not depend on any card: see [GenBridge Clock](Docs/playing-out.md#genbridge-clock-installing-and-removing-it).
 - It remembers the settings of each device.
 
 [How it works](Docs/how-it-works.md) has the measurements, and which devices really drift.
@@ -51,16 +52,15 @@ On the Instrument, choose the synth's MIDI port and channel, and press **Measure
 
 ### Playing out of another device
 
-For a DAW set to one device, or one sample rate, and speakers on another:
+For a DAW set to one device or one sample rate, and speakers on another:
+
+![GenBridge, last on the main track, plays the mix out of the sound card](Docs/images/play-out.svg)
 
 1. Put **GenBridge** last on the main track, and set its **Role** to *Play out of a device*.
 2. Choose the **Device**, and the **Output** pair. The DAW's own output goes silent, and the mix comes from that device.
-3. Set the level with **Trim**. In Ableton Live the main volume comes after the plug-in, so it no longer does anything.
+3. Set the level with **Trim**: the DAW's main volume comes after the plug-in.
 
-- The sound leaves about 15 ms later than the plug-in gets it, with small buffers; the **Delay** row shows the figure. Other tracks are not affected, as the whole mix is late together.
-- What does not pass through the main track, such as the metronome, previews and the cue output, still comes from the DAW's own device.
-- If the device is missing or unplugged, the mix goes to the DAW's own output again. An export gets the mix untouched.
-- Two of them, on two outputs of one device, are not locked together to the sample.
+[Playing out of another device](Docs/playing-out.md) has the whole of it: the other way, which carries the metronome and the cue too, the optional GenBridge Clock, and what to do when something is wrong.
 
 ### Audio from the host
 
@@ -89,6 +89,8 @@ The synth can come in through your main interface instead, like Live's External 
 An External Instrument device in that path already compensates for itself: set its Hardware Latency to 0 while measuring.
 
 ### GenBridge Monitor
+
+<img src="Docs/images/monitor-panel.png" width="420" alt="GenBridge Monitor's window, running between two devices">
 
 A small application beside the plug-in. It routes one input pair (or one channel) of one
 audio device to an output pair of another, as fast as two independent clocks allow - for example a guitar

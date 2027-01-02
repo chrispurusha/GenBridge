@@ -6,6 +6,8 @@ elsewhere, and takes land late (about 300 ms in CT's set). Reporting that delay 
 Latency fixes both the take and the monitoring (confirmed by CT, 2026-10-09). The Align role measures
 and sets it (gbAlign notes §1).
 
+To hear the set through another device than Live's own, see [Playing out of another device](playing-out.md).
+
 ## Setup
 
 1. **Track 1 - "Guitar (GenBridge)":** an audio track with the **GenBridge** effect.

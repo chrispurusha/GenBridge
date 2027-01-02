@@ -191,3 +191,8 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
   its own device), save and reopen. Checked so far only from tools/vst3check, on the CalDigit at 48 kHz and the speakers at 44.1 kHz.
 - [ ] **Shorter, steadier buffer (2027-01-02).** captureBridge notes §40-44. Captures report about 1.5 ms less latency at 48 kHz. In a busy set: under and resync stay 0, no click
   on saving, and the latency no longer changes by itself. The same for the Monitor at its smallest buffers.
+
+- [ ] **Guides in the Help menus (2027-01-02).** GenBridge's Help menu opens the two guides on GitHub, GenBridge Monitor's likewise (they are there once pushed).
+- [ ] **GenBridge Clock (2027-01-02).** Docs/playing-out.md. `./do-clock install` (password; all sound stops for some seconds): does this macOS load it, signed ad hoc? It ends with the two devices found and
+  the clock's steadiness. `build/clockTest --loop` plays and listens (may ask for the microphone). Then Live on GenBridge Clock: GenBridge on Main to the card; and instead, GenBridge Monitor from
+  GenBridge Clock Return to the card, with the metronome heard and no gaps; change Live's rate with the Monitor running; unplug the card while Live plays. So far only loaded by hand.

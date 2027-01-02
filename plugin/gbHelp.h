@@ -22,6 +22,10 @@
 
 #include "controlHelp.h"
 
+// The guides the Help menu opens
+#define GB_GUIDE_PLAYING_OUT    "https://github.com/chrispurusha/GenBridge/blob/main/Docs/playing-out.md"
+#define GB_GUIDE_RECORDING      "https://github.com/chrispurusha/GenBridge/blob/main/Docs/live-recording-setup.md"
+
 // *INDENT-OFF*
 static const tSynthLibHelp kGbHelp[] = {
     {"ROW", "Source", "Audio device records a device of its own, beside the one the host plays through. Host input takes the audio the host sends in, and only adds the MIDI and the measured latency."},

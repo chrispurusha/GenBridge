@@ -85,3 +85,8 @@ window close.
 Posting a dummy application-defined event immediately afterwards gives the run loop
 the event it is waiting for, and -run returns at once whether or not anything else
 is happening.
+
+## 8. `--state FILE` (2027-01-02)
+
+Connects the two halves, loads FILE as the saved state and runs the plug-in in real time on a tone at -100 dB, so the panel's figures live. The guide's picture of the plug-in was taken with it
+(`Docs/images/play-out-panel.png`). Without it nothing is processed and the panel shows a plug-in that was never started, as before.

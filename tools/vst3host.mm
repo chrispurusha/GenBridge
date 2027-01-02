@@ -31,11 +31,71 @@
 #include "pluginterfaces/vst/ivstaudioprocessor.h"   // kVstAudioEffectClass lives here, not in ivstcomponent.h
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "vst3HostParts.h"
+
+#include <atomic>
+#include <mach/mach_time.h>
+#include <thread>
 
 using namespace Steinberg;
 
 // notes §2
 DEF_CLASS_IID(IPlugFrame)
+
+// notes §8 - runs the plug-in in real time, on silence with a tone far too quiet to hear
+static std::atomic<bool> gRunning;
+
+static void run_audio(Vst::IAudioProcessor * processor) {
+    mach_timebase_info_data_t base;
+    float                     in[2][128], out[2][128];
+    float *                   ins[2]  = { in[0], in[1] };
+    float *                   outs[2] = { out[0], out[1] };
+    double                    phase   = 0.0;
+
+    mach_timebase_info(&base);
+
+    const double              step    = (128.0 / 48000.0) * 1.0e9 * (double)base.denom / (double)base.numer;
+    const uint64_t            began   = mach_absolute_time();
+
+    for (uint64_t block = 0; gRunning; block++) {
+        for (int i = 0; i < 128; i++) {
+            in[0][i] = in[1][i] = 1.0e-5f * (float)sin(phase);
+            phase   += 2.0 * M_PI * 440.0 / 48000.0;
+        }
+        Vst::ProcessData     data;
+        Vst::AudioBusBuffers from, to;
+
+        memset((void *)&data, 0, sizeof(data));
+        memset((void *)&from, 0, sizeof(from));
+        memset((void *)&to, 0, sizeof(to));
+        from.numChannels        = to.numChannels = 2;
+        from.channelBuffers32   = ins;
+        to.channelBuffers32     = outs;
+        data.numSamples         = 128;
+        data.numInputs          = data.numOutputs = 1;
+        data.inputs             = &from;
+        data.outputs            = &to;
+        data.symbolicSampleSize = Vst::kSample32;
+        data.processMode        = Vst::kRealtime;
+        processor->process(data);
+        mach_wait_until(began + (uint64_t)((double)(block + 1) * step));
+    }
+}
+
+static std::string file_text(const char * path) {
+    std::string text;
+    FILE *      file = fopen(path, "rb");
+    char        room[4096];
+
+    for (size_t got; (file != nullptr) && ((got = fread(room, 1, sizeof(room), file)) > 0);) {
+        text.append(room, got);
+    }
+
+    if (file != nullptr) {
+        fclose(file);
+    }
+    return text;
+}
 
 // The host side of IPlugFrame. A view calls resizeView() when it wants to change size; a host that
 // does not implement this at all is a host the plug-in cannot resize itself in, which is a
@@ -85,6 +145,7 @@ static void usage(void) {
     fprintf(stderr,
             "usage: vst3host <plugin.vst3> [--seconds N] [--shot out.png] [--size WxH] [--click X,Y]\n"
             "  --audio N     which audio class to load when the plug-in registers several (default 0)\n"
+            "  --state FILE  load FILE as the saved state and run the plug-in in real time, so its figures live\n"
             "  --click X,Y   send a mouse-down to the plug-in's view at canvas point X,Y before the\n"
             "                shot, so a drop-down or other click-driven state can be captured\n"
             "  --seconds N   quit after N seconds (default: run until the window is closed)\n"
@@ -107,6 +168,7 @@ int main(int argc, const char ** argv) {
     double       clickX[4]  = { -1.0, -1.0, -1.0, -1.0 };
     double       clickY[4]  = { -1.0, -1.0, -1.0, -1.0 };
     int          clicks     = 0;
+    const char * statePath  = nullptr;
     int          wantW      = 0;
     int          wantH      = 0;
 
@@ -119,6 +181,8 @@ int main(int argc, const char ** argv) {
             if (seconds <= 0.0) {
                 seconds = 3.0;
             }
+        } else if ((strcmp(argv[i], "--state") == 0) && ((i + 1) < argc)) {
+            statePath = argv[++i];
         } else if ((strcmp(argv[i], "--audio") == 0) && ((i + 1) < argc)) {
             audioIndex = atoi(argv[++i]);
         } else if ((strcmp(argv[i], "--click") == 0) && ((i + 1) < argc) && (clicks < 4)) {
@@ -212,12 +276,13 @@ int main(int argc, const char ** argv) {
         }
 
         // notes §5
+        static HostApp    hostApp;
         Vst::IComponent * component = nullptr;
 
         if (haveComponent) {
             if ((factory->createInstance(componentCid, Vst::IComponent::iid, (void **)&component) == kResultTrue)
                && (component != nullptr)) {
-                component->initialize(nullptr);
+                component->initialize((statePath != nullptr) ? &hostApp : nullptr);
                 printf("component: initialised\n");
             } else {
                 printf("component: could not be created (the editor will draw an empty patch)\n");
@@ -241,9 +306,40 @@ int main(int argc, const char ** argv) {
             fprintf(stderr, "could not create the controller\n");
             return 1;
         }
-        controller->initialize(nullptr);
+        controller->initialize((statePath != nullptr) ? &hostApp : nullptr);
         printf("controller: %d parameters\n", controller->getParameterCount());
 
+        // notes §8
+        Vst::IAudioProcessor * processor = nullptr;
+        std::thread            audio;
+
+        if ((statePath != nullptr) && (component != nullptr)) {
+            Vst::IConnectionPoint * a = nullptr;
+            Vst::IConnectionPoint * b = nullptr;
+            MemStream               forComponent;
+            MemStream               forController;
+            Vst::ProcessSetup       setup = { Vst::kRealtime, Vst::kSample32, 128, 48000.0 };
+
+            component->queryInterface(Vst::IConnectionPoint::iid, (void **)&a);
+            controller->queryInterface(Vst::IConnectionPoint::iid, (void **)&b);
+
+            if ((a != nullptr) && (b != nullptr)) {
+                a->connect(b);
+                b->connect(a);
+            }
+            forComponent.buf  = forController.buf = file_text(statePath);
+            component->setState(&forComponent);
+            controller->setComponentState(&forController);
+            component->queryInterface(Vst::IAudioProcessor::iid, (void **)&processor);
+
+            if (processor != nullptr) {
+                processor->setupProcessing(setup);
+                component->setActive(true);
+                processor->setProcessing(true);
+                gRunning = true;
+                audio    = std::thread(run_audio, processor);
+            }
+        }
         IPlugView * view = controller->createView(Vst::ViewType::kEditor);
 
         if (view == nullptr) {
@@ -370,6 +466,13 @@ int main(int argc, const char ** argv) {
         }
         [NSApp run];
 
+        if (audio.joinable()) {
+            gRunning = false;
+            audio.join();
+            processor->setProcessing(false);
+            component->setActive(false);
+            processor->release();
+        }
         view->removed();
         view->release();
         controller->terminate();

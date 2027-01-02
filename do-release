@@ -206,6 +206,16 @@ offline bounce of a GenBridge track comes out silent.
 The panel says "host is rendering offline" when this happens, so it is not a
 mystery. Record the track onto an audio track in real time and export that.
 
+PLAYING THE MIX OUT OF ANOTHER DEVICE
+
+GenBridge (the effect) also works the other way round. Put it last on the main
+track, set Role to "Play out of a device", and choose the Device and Output. The
+mix then comes from that device, at its own rate, whatever your DAW is set to,
+and the DAW's own output goes silent. Set the level with Trim. The whole guide,
+with pictures, opens from the plug-in's Help menu, and is here:
+
+    https://github.com/chrispurusha/GenBridge/blob/main/Docs/playing-out.md
+
 GENBRIDGE MONITOR
 
 A small app, separate from the plug-in. It routes one input pair (or a single

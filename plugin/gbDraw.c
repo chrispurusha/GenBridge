@@ -633,19 +633,29 @@ bool gb_draw_key(void * user, int glfwKey, unsigned int codepoint, bool isRepeat
     return true;
 }
 
+static void action_guide(int index) {
+    synthlib_open_url((index == 0) ? GB_GUIDE_PLAYING_OUT : GB_GUIDE_RECORDING);
+}
+
 static void open_help_menu(tCoord anchor) {
-    static tMenuItem items[4];
+    static tMenuItem items[6];
 
     items[0] = (tMenuItem){
-        tooltip_menu_label(), (tRgb)RGB_GREY_3, action_tooltips, 0, NULL, 0, 0.0, NULL
+        "Guide: Playing Out of Another Device...", (tRgb)RGB_GREY_3, action_guide, 0, NULL, 0, 0.0, NULL
     };
     items[1] = (tMenuItem){
-        "Check for Updates...", (tRgb)RGB_GREY_3, action_check_for_updates, 0, NULL, 0, 0.0, NULL
+        "Guide: Recording in Live...", (tRgb)RGB_GREY_3, action_guide, 1, NULL, 0, 0.0, NULL
     };
     items[2] = (tMenuItem){
-        "About GenBridge...", (tRgb)RGB_GREY_3, action_about, 0, NULL, 0, 0.0, NULL
+        tooltip_menu_label(), (tRgb)RGB_GREY_3, action_tooltips, 0, NULL, 0, 0.0, NULL
     };
     items[3] = (tMenuItem){
+        "Check for Updates...", (tRgb)RGB_GREY_3, action_check_for_updates, 0, NULL, 0, 0.0, NULL
+    };
+    items[4] = (tMenuItem){
+        "About GenBridge...", (tRgb)RGB_GREY_3, action_about, 0, NULL, 0, 0.0, NULL
+    };
+    items[5] = (tMenuItem){
         NULL, (tRgb)RGB_BLACK, NULL, 0, NULL, 0, 0.0, NULL
     };
     open_context_menu(anchor, items, 0, 0.0);

@@ -25,17 +25,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "device.h"
 #include "drift.h"
+#include "gbClock.h"
 #include "gmEngine.h"
 #include "gmInsert.h"
 #include "resampler.h"
 #include "ring.h"
 
-#define GM_MARGIN          (1.25)   // notes §3
-#define GM_SAFETY_MS       (1.5)    // notes §3 - for late callbacks: SynthLib's captureBridge notes §43
-#define GM_MAX_CALLBACK    (4096)   // frames a device may hand over in one call
+#define GM_MARGIN            (1.25) // notes §3
+#define RATE_LOOK_SECONDS    (2)    // notes §10
+#define GM_SAFETY_MS         (1.5)  // notes §3 - for late callbacks: SynthLib's captureBridge notes §43
+#define GM_MAX_CALLBACK      (4096) // frames a device may hand over in one call
 
 typedef struct {
     tRing            ring;
@@ -210,6 +213,8 @@ static void output_callback(void * user, const float * input, float * output, ui
 // Main thread
 // ---------------------------------------------------------------------------------------------
 
+static time_t gRateAsked;
+
 static void list_changed(void * user) {
     (void)user;
     atomic_store(&gListChanged, true);
@@ -330,6 +335,12 @@ static void open_engine(void) {
     if ((gConfig.inUid[0] == '\0') || (gConfig.outUid[0] == '\0')) {
         gState = eGmStopped;
         snprintf(gMessage, sizeof(gMessage), "%s", "choose an input and an output");
+        return;
+    }
+
+    // notes §11 - it would play its own sound back to itself
+    if ((strcmp(gConfig.inUid, GB_CLOCK_RETURN_UID) == 0) && (strcmp(gConfig.outUid, GB_CLOCK_UID) == 0)) {
+        fail("choose your sound card as the output, not GenBridge Clock");
         return;
     }
 
@@ -469,8 +480,35 @@ void gm_engine_set_input_trim(double trim) {
     }
 }
 
+// notes §10 - true when a device runs at another rate than it was opened at
+static bool rate_moved(void) {
+    tGmEngine *     e       = gEngine;
+    struct timespec now;
+
+    clock_gettime(CLOCK_MONOTONIC, &now);
+
+    if ((gState != eGmRunning) || (e == NULL) || ((now.tv_sec - gRateAsked) < RATE_LOOK_SECONDS)) {
+        return false;
+    }
+    gRateAsked = now.tv_sec;
+
+    double          inRate  = device_sample_rate(e->inId);
+    double          outRate = device_sample_rate(e->outId);
+
+    if ((inRate > 0.0) && (inRate != e->inRate)) {
+        e->inRestoreRate = 0.0;     // somebody else's choice now
+        return true;
+    }
+    return (outRate > 0.0) && (outRate != e->outRate);
+}
+
 void gm_engine_poll(void) {
     gm_insert_settled();
+
+    if (rate_moved()) {
+        release();
+        open_engine();
+    }
 
     if (!atomic_exchange(&gListChanged, false)) {
         return;

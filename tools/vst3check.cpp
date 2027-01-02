@@ -49,7 +49,7 @@
 #include "pluginterfaces/vst/ivsthostapplication.h"
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
-#include <map>
+#include "vst3HostParts.h"
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -83,73 +83,6 @@ static void wait_ms(int ms) {
 }
 
 // notes §4
-
-class Attributes : public IAttributeList {
-public:
-    std::map<std::string, int64> ints;
-    int32 rc = 1;
-
-    tresult PLUGIN_API queryInterface(const TUID, void ** o) override { *o = nullptr; return kNoInterface; }
-    uint32 PLUGIN_API addRef(void) override { return (uint32)++rc; }
-    uint32 PLUGIN_API release(void) override { return (uint32)--rc; }
-
-    tresult PLUGIN_API setInt(AttrID id, int64 value) override { ints[id] = value; return kResultOk; }
-    tresult PLUGIN_API getInt(AttrID id, int64 & value) override {
-        auto it = ints.find(id);
-        if (it == ints.end()) { return kResultFalse; }
-        value = it->second;
-        return kResultOk;
-    }
-    tresult PLUGIN_API setFloat(AttrID, double) override { return kResultFalse; }
-    tresult PLUGIN_API getFloat(AttrID, double &) override { return kResultFalse; }
-    tresult PLUGIN_API setString(AttrID, const TChar *) override { return kResultFalse; }
-    tresult PLUGIN_API getString(AttrID, TChar *, uint32) override { return kResultFalse; }
-    tresult PLUGIN_API setBinary(AttrID, const void *, uint32) override { return kResultFalse; }
-    tresult PLUGIN_API getBinary(AttrID, const void *&, uint32 &) override { return kResultFalse; }
-};
-
-class Message : public IMessage {
-public:
-    std::string id;
-    Attributes  attrs;
-    int32       rc = 1;
-
-    tresult PLUGIN_API queryInterface(const TUID, void ** o) override { *o = nullptr; return kNoInterface; }
-    uint32 PLUGIN_API addRef(void) override { return (uint32)++rc; }
-    uint32 PLUGIN_API release(void) override {
-        int32 c = --rc;
-        if (c == 0) { delete this; return 0; }
-        return (uint32)c;
-    }
-
-    FIDString PLUGIN_API getMessageID(void) override { return id.c_str(); }
-    void PLUGIN_API setMessageID(FIDString newId) override { id = (newId != nullptr) ? newId : ""; }
-    IAttributeList * PLUGIN_API getAttributes(void) override { return &attrs; }
-};
-
-class HostApp : public IHostApplication {
-public:
-    int32 rc = 1;
-
-    tresult PLUGIN_API queryInterface(const TUID iid, void ** o) override {
-        QUERY_INTERFACE(iid, o, FUnknown::iid, IHostApplication)
-        QUERY_INTERFACE(iid, o, IHostApplication::iid, IHostApplication)
-        *o = nullptr;
-        return kNoInterface;
-    }
-    uint32 PLUGIN_API addRef(void) override { return (uint32)++rc; }
-    uint32 PLUGIN_API release(void) override { return (uint32)--rc; }
-
-    tresult PLUGIN_API getName(String128 name) override { name[0] = 0; return kResultOk; }
-    tresult PLUGIN_API createInstance(TUID cid, TUID, void ** obj) override {
-        if (memcmp(cid, IMessage::iid.toTUID(), sizeof(TUID)) == 0) {
-            *obj = (IMessage *)new Message();
-            return kResultOk;
-        }
-        *obj = nullptr;
-        return kResultFalse;
-    }
-};
 
 // Records what the plug-in asks the host to do.
 class Handler : public IComponentHandler {
@@ -248,56 +181,6 @@ public:
         return kResultOk;
     }
     tresult PLUGIN_API addEvent(Event &) override { return kResultFalse; }
-};
-
-// An IBStream over a std::string, which is all a state round trip needs.
-class MemStream : public IBStream {
-public:
-    std::string buf;
-    size_t      pos = 0;
-    int32       rc  = 1;
-
-    tresult PLUGIN_API queryInterface(const TUID, void ** o) override { *o = nullptr; return kNoInterface; }
-    uint32 PLUGIN_API addRef(void) override { return (uint32)++rc; }
-    uint32 PLUGIN_API release(void) override { return (uint32)--rc; }
-
-    tresult PLUGIN_API read(void * b, int32 n, int32 * got) override {
-        size_t avail = buf.size() - pos;
-        size_t take  = ((size_t)n < avail) ? (size_t)n : avail;
-
-        memcpy(b, buf.data() + pos, take);
-        pos += take;
-
-        if (got != nullptr) {
-            *got = (int32)take;
-        }
-        return kResultOk;
-    }
-
-    tresult PLUGIN_API write(void * b, int32 n, int32 * put) override {
-        buf.append((const char *)b, (size_t)n);
-
-        if (put != nullptr) {
-            *put = n;
-        }
-        return kResultOk;
-    }
-
-    tresult PLUGIN_API seek(int64 p, int32, int64 * r) override {
-        pos = (size_t)p;
-
-        if (r != nullptr) {
-            *r = p;
-        }
-        return kResultOk;
-    }
-
-    tresult PLUGIN_API tell(int64 * p) override {
-        if (p != nullptr) {
-            *p = (int64)pos;
-        }
-        return kResultOk;
-    }
 };
 
 // The smallest thing a host can hand a plug-in to say "this parameter changed". Enough to drive a

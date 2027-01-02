@@ -27,6 +27,9 @@ Features
 - Option to filter out MIDI messages coming FROM the device, in case it is not purely in local-off mode - a synth whose own keyboard or sequencer still sends MIDI can echo notes back into the DAW (doubled notes, or a loop through GenBridge's MIDI out); filter by message type (notes, CCs, clock, transport) per device
 - Run tools/vst3check with at least three audio inputs connected: with fewer, "device restored from the saved UID, not the default" is SKIPPED (it uses the third input). The run opens an input device for a few seconds
 
+- Guide: a picture of GenBridge Monitor with GenBridge Clock Return as its input, and one of Live's audio settings, once the clock is installed
+- GenBridge Clock: once it is known to load on other Macs, offer it in the .dmg and ChrisPurushaInstaller (it needs a password and a restart of the sound service)
+
 Bugs
 
 
