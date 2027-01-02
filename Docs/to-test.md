@@ -193,6 +193,7 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
   on saving, and the latency no longer changes by itself. The same for the Monitor at its smallest buffers.
 
 - [ ] **Guides in the Help menus (2027-01-02).** GenBridge's Help menu opens the two guides on GitHub, GenBridge Monitor's likewise (they are there once pushed).
+- [ ] **GenBridge Clock from the Help menu (2027-01-02).** Install, Update and Remove: the question, macOS's password window, the answer at the end. Tried only with a stand-in for the password step. In Live too, which may not allow it.
 - [ ] **GenBridge Clock from the .dmg (2027-01-02).** The setup script beside it, run by the Read Me's line: tried with a stand-in for `sudo`, not with a real password or a Mac that loads it.
 - [ ] **GenBridge Clock (2027-01-02).** Docs/playing-out.md. `./do-clock install` (password; all sound stops for some seconds): does this macOS load it, signed ad hoc? It ends with the two devices found and
   the clock's steadiness. `build/GenBridge\ Clock/clockTest --loop` plays and listens (may ask for the microphone). Then Live on GenBridge Clock: GenBridge on Main to the card; and instead, GenBridge Monitor from

@@ -27,6 +27,7 @@
 #include <time.h>
 
 #include "gbDraw.h"
+#include "gbClockSetup.h"
 #include "gbMidi.h"
 #include "gbParams.h"
 #include "../poc/trimBar.h"      // and trim.h
@@ -628,8 +629,43 @@ static void action_guide(int index) {
     synthlib_open_url((index == 0) ? GB_GUIDE_PLAYING_OUT : GB_GUIDE_RECORDING);
 }
 
+static void clock_install_confirmed(bool confirmed) {
+    if (confirmed) {
+        gb_clock_setup(true);
+    }
+}
+
+static void clock_remove_confirmed(bool confirmed) {
+    if (confirmed) {
+        gb_clock_setup(false);
+    }
+}
+
+static void action_clock(int index) {
+    if (gb_clock_busy()) {
+        show_alert("GenBridge Clock", "It is being installed or removed now. Wait a few seconds.");
+    } else if (gContextMenu.items[index].param == 0) {
+        show_confirm("Install GenBridge Clock", "An optional sound device with no hardware behind it, for your DAW to run from, so it does not depend on any card.\n\n"
+                     "ALL SOUND ON THE MAC STOPS for a few seconds, and your DAW may need its audio device chosen again. Save your work first. macOS will ask for your password.",
+                     "Install", clock_install_confirmed);
+    } else {
+        show_confirm("Remove GenBridge Clock", "If your DAW runs from GenBridge Clock, choose another audio device in it first.\n\n"
+                     "ALL SOUND ON THE MAC STOPS for a few seconds. Save your work first. macOS will ask for your password.", "Remove", clock_remove_confirmed);
+    }
+}
+
+static void show_clock_answer(void) {
+    char text[512];
+    bool ok;
+
+    if (!alert_dialog_active() && gb_clock_answer(&ok, text, sizeof(text))) {
+        show_alert(ok ? "GenBridge Clock" : "GenBridge Clock: a problem", text);
+    }
+}
+
 static void open_help_menu(tCoord anchor) {
-    static tMenuItem items[6];
+    static tMenuItem items[8];
+    int              n = 5;
 
     items[0] = (tMenuItem){
         "Guide: Playing Out of Another Device...", (tRgb)RGB_GREY_3, action_guide, 0, NULL, 0, 0.0, NULL
@@ -646,7 +682,19 @@ static void open_help_menu(tCoord anchor) {
     items[4] = (tMenuItem){
         "About GenBridge...", (tRgb)RGB_GREY_3, action_about, 0, NULL, 0, 0.0, NULL
     };
-    items[5] = (tMenuItem){
+
+    if (gb_clock_can_install()) {
+        items[n++] = (tMenuItem){
+            gb_clock_installed() ? "Update GenBridge Clock..." : "Install GenBridge Clock...", (tRgb)RGB_GREY_3, action_clock, 0, NULL, 0, 0.0, NULL
+        };
+
+        if (gb_clock_installed()) {
+            items[n++] = (tMenuItem){
+                "Remove GenBridge Clock...", (tRgb)RGB_GREY_3, action_clock, 1, NULL, 0, 0.0, NULL
+            };
+        }
+    }
+    items[n] = (tMenuItem){
         NULL, (tRgb)RGB_BLACK, NULL, 0, NULL, 0, 0.0, NULL
     };
     open_context_menu(anchor, items, 0, 0.0);
@@ -1287,6 +1335,7 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
     // the width its patch area was designed at; this panel has its own, much smaller, one.
     gGlobalGuiScale = (double)pixelWidth / GB_CANVAS_W;
     tooltip_begin(gPointed, gMouse, monotonic_seconds());
+    show_clock_answer();
 
     render_backend_clear((tRgb)RGB_BACKGROUND_GREY);
 

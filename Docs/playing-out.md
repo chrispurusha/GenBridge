@@ -85,17 +85,23 @@ It carries one stereo pair to one device. If you change Live's sample rate, it f
 GenBridge Clock is an optional sound device with no hardware behind it. It makes no sound itself: it keeps time for the DAW, by the Mac's own timer, so the DAW does not depend on any card. It is for the Mac only,
 and new.
 
-**Quit your DAW and save your work first: all sound on the Mac stops for a few seconds.** Then open the downloaded GenBridge `.dmg`, and copy the line under
-*TO INSTALL IT* in its `Read Me First.txt` into Terminal. It looks like this, with the version you have:
+**Save your work first: all sound on the Mac stops for a few seconds,** and your DAW may need its audio device chosen again afterwards.
+
+Open the GenBridge plug-in, click **Help** at its top left and choose **Install GenBridge Clock...** It says what will happen and asks before it does anything, then macOS asks for
+your password, as the folder the clock goes in belongs to the system. GenBridge never sees the password. At the end it says whether the clock is installed; if macOS did not load it,
+it is taken out again.
+
+Once it is installed, the same menu has **Update GenBridge Clock...**, which puts in the one that came with this GenBridge, and **Remove GenBridge Clock...** If your DAW runs from
+the clock, choose another audio device in it before removing it.
+
+If your DAW does not allow a plug-in to do this, quit it and use Terminal instead: the line is under *TO INSTALL IT* in the `Read Me First.txt` of the downloaded `.dmg`. It looks
+like this, with the version you have, and `remove` in place of `install` takes it out:
 
 ```
 zsh "/Volumes/GenBridge 0.1.1-beta.5/GenBridge Clock/setup" install
 ```
 
 From a copy of this repository it is `./do-clock install`.
-
-It asks for your password, as the folder it goes in belongs to the system. At the end it says whether the clock is installed; if macOS did not load it, it is taken
-out again. To remove it, which stops the sound for a few seconds too, use the same line with `remove` in place of `install`.
 
 It appears as two devices, in any program's list:
 

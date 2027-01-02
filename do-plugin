@@ -19,9 +19,14 @@ SOURCES=(
     "$HERE/plugin/gbStatus.c"
     "$HERE/plugin/gbMidi.c"
     "$HERE/plugin/gbAlign.c"
+    "$HERE/plugin/gbClockSetup.c"
     "$HERE/plugin/gbDraw.c"
     "$HERE/plugin/gbPlugin.c"
 )
+
+# GenBridge Clock goes inside each bundle, for the Help menu to install (gbClockSetup notes §1)
+before_build() { GENBRIDGE_PLUGIN_OUT_DIR="$HERE/build/clock" "$HERE/do-clock" >/dev/null; }
+fill_bundle() { mkdir -p "$1/Contents/Resources" && cp -R "$HERE/build/clock/GenBridge Clock" "$1/Contents/Resources/"; }
 
 # The device: the UID the host saved, then $GENBRIDGE_DEVICE - which a host opened from the Dock does not see
 
