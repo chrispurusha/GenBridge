@@ -476,11 +476,15 @@ static const tDeviceInfo * device_list(uint32_t * count) {
     return gCachedList;
 }
 
+static uint32_t channels_of(const tDeviceInfo * device, bool plays) {
+    return plays ? device->outputChannels : device->inputChannels;
+}
+
 void gb_device_list_invalidate(void) {
     gCacheValid = false;
 }
 
-int gb_slot_for_uid(const char * uid) {
+int gb_slot_for_uid(bool plays, const char * uid) {
     uint32_t            count = 0;
     const tDeviceInfo * list  = device_list(&count);
     int                 seen  = 1;      // slot 0 is None - see gb_resolve_slot() in gbBridge.c
@@ -490,7 +494,7 @@ int gb_slot_for_uid(const char * uid) {
     }
 
     for (uint32_t i = 0; i < count; i++) {
-        if (list[i].inputChannels == 0) {
+        if (channels_of(&list[i], plays) == 0) {
             continue;
         }
 
@@ -520,13 +524,13 @@ double gb_device_normalized(int slot) {
 
 // How many input-capable devices there are. The device parameter is normalised across a FIXED slot
 // count, so this is only used to stop the arrows walking past the end of the real list.
-int gb_input_device_count(void) {
+int gb_device_count(bool plays) {
     uint32_t            count = 0;
     const tDeviceInfo * list  = device_list(&count);
     int                 found = 1;      // None is always selectable, so it always counts
 
     for (uint32_t i = 0; i < count; i++) {
-        if (list[i].inputChannels > 0) {
+        if (channels_of(&list[i], plays) > 0) {
             found++;
         }
     }
@@ -535,7 +539,7 @@ int gb_input_device_count(void) {
 }
 
 // notes §13
-int gb_input_device_channels(int index) {
+int gb_device_channels(bool plays, int index) {
     uint32_t            count = 0;
     const tDeviceInfo * list  = device_list(&count);
     int                 seen  = 1;      // slot 0 is None - see gb_resolve_slot() in gbBridge.c
@@ -545,12 +549,12 @@ int gb_input_device_channels(int index) {
     }
 
     for (uint32_t i = 0; i < count; i++) {
-        if (list[i].inputChannels == 0) {
+        if (channels_of(&list[i], plays) == 0) {
             continue;
         }
 
         if (seen == index) {
-            return (int)list[i].inputChannels;
+            return (int)channels_of(&list[i], plays);
         }
         seen++;
     }
@@ -558,7 +562,7 @@ int gb_input_device_channels(int index) {
     return 0;
 }
 
-void gb_input_device_name(int index, char * out, unsigned long len) {
+void gb_device_name(bool plays, int index, char * out, unsigned long len) {
     uint32_t            count = 0;
     const tDeviceInfo * list  = device_list(&count);
     int                 seen  = 1;      // slot 0 is None - see gb_resolve_slot() in gbBridge.c
@@ -570,7 +574,7 @@ void gb_input_device_name(int index, char * out, unsigned long len) {
     }
 
     for (uint32_t i = 0; i < count; i++) {
-        if (list[i].inputChannels == 0) {
+        if (channels_of(&list[i], plays) == 0) {
             continue;
         }
 
@@ -877,6 +881,25 @@ static void draw_effect_latency_row(char * buffer, unsigned long len) {
         tip(realign_bounds(), "BUTTON", REALIGN_LABEL);
         return;
     }
+
+    if (gAlign.playing) {
+        tGbStatus * status = gb_status(gStatusSlot);
+        bool        open   = (status != NULL) && atomic_load(&status->active);
+        int         rate   = open ? atomic_load(&status->hostRate) : 0;
+
+        label(20.0, extra_y() + 4.0, "Delay");
+        set_rgb_colour((tRgb){0.92, 0.92, 0.94});
+
+        if (rate > 0) {
+            snprintf(buffer, len, "%.1f ms from here to the output", 1000.0 * (double)(atomic_load(&status->ringSamples)
+                                                                                       + atomic_load(&status->deviceSamples) + atomic_load(&status->filterSamples)) / (double)rate);
+        } else {
+            snprintf(buffer, len, "%s", "-");
+        }
+        render_text(mainArea, (tRectangle){{LABEL_W, extra_y() + 5.0}, {0.0, 11.0}}, buffer);
+        tip_row(extra_y(), 20.0, "Delay");
+        return;
+    }
     static const char *const kArrow[4] = {"<<", "<", ">", ">>"};
 
     label(20.0, extra_y() + 4.0, "Extra");
@@ -950,6 +973,24 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
         set_rgb_colour((gAlign.status.state == eGbAlignAligned) ? (tRgb){0.45, 0.75, 0.50}
                        : (tRgb){0.72, 0.72, 0.74});
         snprintf(buffer, sizeof(buffer), "%s", "aligning a recording - captures nothing, passes this track through");
+    } else if (gAlign.playing) {
+        bool going = (status != NULL) && atomic_load(&status->active) && !gAlign.bypassed && !atomic_load(&status->offlineRender);
+
+        set_rgb_colour(going ? (tRgb){0.45, 0.75, 0.50}
+                                                        : (tRgb){0.85, 0.60, 0.25});
+
+        if (going) {
+            snprintf(buffer, sizeof(buffer), "playing this track out of %s", status->deviceName);
+        } else if (gAlign.bypassed) {
+            snprintf(buffer, sizeof(buffer), "%s", "bypassed - the host plays this track itself");
+        } else if ((status != NULL) && atomic_load(&status->offlineRender)) {
+            snprintf(buffer, sizeof(buffer), "%s", "the host is exporting - passing this track through");
+        } else if ((status != NULL) && (atomic_load(&status->waitingForDevice) != 0)) {
+            snprintf(buffer, sizeof(buffer), "waiting for %s - the host plays this track itself", status->waitingName);
+        } else {
+            snprintf(buffer, sizeof(buffer), "%s - until then the host plays this track itself",
+                     (gb_device_slot(gDevice) > 0) ? "opening the device" : "choose a Device");
+        }
     } else if (gSource >= 0.5) {
         // notes §16
         if (status == NULL) {
@@ -998,13 +1039,14 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
         stepper_row(eRowSource, "Source",
                     (gSource < 0.5) ? "Audio device" : "Host input (external instrument)");
     } else {
-        stepper_row(eRowSource, "Role", gAlign.aligning ? "Align a recording" : "Capture a device");
+        stepper_row(eRowSource, "Role", gAlign.aligning ? "Align a recording"
+                    : (gAlign.playing ? "Play out of a device" : "Capture a device"));
     }
 
     if ((status != NULL) && (atomic_load(&status->waitingForDevice) != 0)) {
         snprintf(buffer, sizeof(buffer), "%s", status->waitingName);
     } else {
-        gb_input_device_name(gb_device_slot(gDevice), buffer, sizeof(buffer));
+        gb_device_name(gAlign.playing, gb_device_slot(gDevice), buffer, sizeof(buffer));
     }
     stepper_row(eRowDevice, "Device", buffer);
 
@@ -1042,7 +1084,7 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
     } else {
         snprintf(buffer, sizeof(buffer), "%d - %d", first + 1, first + 2);
     }
-    stepper_row(eRowFirstChannel, "Input", buffer);
+    stepper_row(eRowFirstChannel, gAlign.playing ? "Output" : "Input", buffer);
 
     // The instrument's own row, and the measurement it enables.
     if (gInstrument) {
@@ -1243,7 +1285,7 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
         return;
     }
     // notes §22
-    int          rate         = (status != NULL) ? atomic_load(&status->deviceRate) : 0;
+    int          rate         = (status != NULL) ? atomic_load(&status->hostRate) : 0;      // the figures are in the host's samples
 
     if (rate <= 0) {
         rate = 48000;
@@ -1441,7 +1483,7 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
                     break;
 
                 case eGbEditRole:
-                    request->normalized = (double)choice;       // 0 capture, 1 align
+                    request->normalized = (double)choice / 2.0; // capture, play out, align - gb_role_of()
                     break;
 
                 default:
@@ -1473,7 +1515,7 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
             {eGbEditMidiChannel,                        eRowMidiChannel },
         };
         // notes §26
-        int channels = gb_input_device_channels(gb_device_slot(gDevice));
+        int channels = gb_device_channels(gAlign.playing, gb_device_slot(gDevice));
 
         for (unsigned m = 0; m < (sizeof(menus) / sizeof(menus[0])); m++) {
             // A ROW THE HOST-INPUT MODE HAS GREYED DOES NOT ANSWER A CLICK. Drawing it dim and then
@@ -1495,16 +1537,17 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
                     break;
 
                 case eGbEditRole:
-                    count = 2;
+                    count = 3;
                     snprintf(gMenuLabels[0], sizeof(gMenuLabels[0]), "%s", "Capture a device");
-                    snprintf(gMenuLabels[1], sizeof(gMenuLabels[1]), "%s", "Align a recording");
+                    snprintf(gMenuLabels[1], sizeof(gMenuLabels[1]), "%s", "Play out of a device");
+                    snprintf(gMenuLabels[2], sizeof(gMenuLabels[2]), "%s", "Align a recording");
                     break;
 
                 case eGbEditDevice:
-                    count = gb_input_device_count();
+                    count = gb_device_count(gAlign.playing);
 
                     for (int i = 0; (i < count) && (i < GB_MENU_MAX - 1); i++) {
-                        gb_input_device_name(i, gMenuLabels[i], sizeof(gMenuLabels[i]));
+                        gb_device_name(gAlign.playing, i, gMenuLabels[i], sizeof(gMenuLabels[i]));
                     }
 
                     break;
@@ -1620,7 +1663,7 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
             // processor will do with the value. Clamped to the devices that actually exist so the
             // arrows cannot walk into empty slots, which open nothing and sound like a fault.
             int slot  = gb_device_slot(gDevice) + delta;
-            int limit = gb_input_device_count() - 1;
+            int limit = gb_device_count(gAlign.playing) - 1;
 
             if (slot < 0) {
                 slot = 0;
@@ -1630,7 +1673,7 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
             request->normalized = gb_device_normalized(slot);
         } else if (rows[row].which == eGbEditMode) {
             // notes §28
-            int channels = gb_input_device_channels(gb_device_slot(gDevice));
+            int channels = gb_device_channels(gAlign.playing, gb_device_slot(gDevice));
             int wanted   = (int)((gMode < 0.5) ? 0 : 1) + delta;
 
             if (wanted < 0) {
@@ -1646,7 +1689,7 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
         } else if (rows[row].which == eGbEditFirstChannel) {
             // Limited to what the SELECTED device has, and to what the current mode will take from
             // it: a stereo pair needs two channels, so the last usable start is one lower.
-            int channels = gb_input_device_channels(gb_device_slot(gDevice));
+            int channels = gb_device_channels(gAlign.playing, gb_device_slot(gDevice));
             int width    = (gMode < 0.5) ? 1 : 2;
             int first    = (int)((gFirst * (double)(GB_MAX_FIRST_CHANNEL - 1)) + 0.5) + delta;
             int limit    = GB_MAX_FIRST_CHANNEL - 1;
@@ -1734,7 +1777,7 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
         return true;
     }
 
-    if (!gInstrument && !gAlign.aligning) {
+    if (!gInstrument && !gAlign.aligning && !gAlign.playing) {
         for (int slot = 0; slot < 4; slot++) {
             if (!hit(extra_arrow(slot), x, y)) {
                 continue;

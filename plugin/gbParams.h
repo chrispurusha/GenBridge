@@ -65,12 +65,13 @@ enum {
 #define GB_ROLE_INDEX                (7)
 #define GB_ROLE_CAPTURE              (0)
 #define GB_ROLE_ALIGN                (1)
+#define GB_ROLE_PLAY                 (2)     // notes §8 - halfway along the parameter, so a saved Align stays at the top
 
 // notes §7 - the last registration index of each variant
-#define GB_BYPASS_INDEX(instrument)  ((instrument) ? ((int32_t)kParamCount - 1) \
+#define GB_BYPASS_INDEX(instrument)    ((instrument) ? ((int32_t)kParamCount - 1) \
                                                    : ((int32_t)kParamCount - 1 - GB_PARAMS_INSTRUMENT_ONLY))
 
-#define GB_CHANNELS                  (2)
+#define GB_CHANNELS    (2)
 
 // How many devices the device parameter can address. A stepped parameter needs a fixed step count
 // at registration time, and the host caches it, so this cannot follow the machine's actual device
@@ -139,7 +140,9 @@ bool gb_param_info(int32_t index, bool instrument, tGbParamInfo * out);
 // What a value READS as. Everything a host or a panel shows for a parameter comes from here, so a
 // figure cannot be formatted one way in the generic panel and another on our own.
 // False when the id is not one this knows how to render.
-bool gb_param_text(uint32_t id, double normalized, char * out, unsigned long len);
+bool gb_param_text(uint32_t id, double normalized, bool plays, char * out, unsigned long len); // plays: the device is one to play out of
+int gb_role_of(double normalized);                                                             // GB_ROLE_*
+double gb_role_normalized(int role);
 
 #ifdef __cplusplus
 }

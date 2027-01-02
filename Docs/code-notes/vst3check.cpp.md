@@ -532,3 +532,10 @@ sink, that the panel shows the wait and that a save keeps the name; then creates
 destination under that name and checks the plug-in adopts it and the note gets there. No
 hardware is involved, so it runs every time. It sends no parameter changes at all, so the
 restore alone decides where the notes go.
+
+## 51. `play_out_test()` (2027-01-02)
+
+`--out NAME` alone: the play-out role on a real output with a tone at -100 dB. Silence to the host and no block back, no
+latency, no gap, the saved state with both devices, an export handed every block untouched, playing on afterwards, and
+the device let go when the role goes back to Capture. With `--rate 44100` under the 48 kHz host it covers the conversion
+and the reopen race (captureBridge notes §44).

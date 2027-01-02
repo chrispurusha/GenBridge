@@ -1901,3 +1901,17 @@ which is what put two instances on it. Fixed with one record per device for the 
 notes §75): siblings may set it, the last setting wins and the others follow, the original returns when
 the last one closes. vst3check --shared CalDigit: 512 -> 64 -> 16, held at 16 through B's close, 512
 after A's. In Live the same evening: the listener "role: ALIGN - no device opened", the Helix at 16.
+
+2027-01-02  PLAYING OUT, AND WHAT THE BUFFER'S MARGIN WAS REALLY COVERING
+--------------------------------------------------------------------------------------------------
+Measured by simulating a host that calls late and catches up against a device with jitter, 32 to 512 frames each side.
+A steady host never used about 165 frames of the buffer. A very busy one used it all in some cases (5 short at 512/32),
+and made the plug-in believe in a larger burst that was not there, each time a short silence and a new latency. So the
+margin was covering two mistakes, not the clocks: with lateness allowed for and a burst believed only the second time,
+the same margin had 99 frames spare at worst, and 1.5 ms in its place still has 29 (captureBridge notes §41-43). 96 kHz
+at 512/32 still runs short, as it did before. The 1.25 stays: it is what the shorter floor is measured with.
+
+Resampling costs 0.075 % of a core per copy at 48 kHz on Apple silicon, where it was 0.27 %.
+
+A TRAP: a device's rate goes back some time after it is asked to. The speakers, reopened at once at 44.1 kHz, said 44.1
+and then went to 48. It showed as a dozen restarts a second apart with everything else right (notes §44).

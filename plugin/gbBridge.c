@@ -47,9 +47,9 @@ static void gb_publish_midi_waiting(tGbBridge * self, bool waiting, const char *
 static void gb_resolve_pending_midi(tGbBridge * self);
 static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info);
 static void gb_publish_latency_breakdown(tGbBridge * self);
-static void gb_publish_status(tGbBridge * self, float ** out, int32_t frames, double fill);
+static void gb_publish_status(tGbBridge * self, const float *const * out, int32_t frames, double fill, float gain);
 static void gb_publish_waiting(tGbBridge * self, bool waiting, const char * name);
-static bool gb_resolve_slot(const tDeviceInfo * list, uint32_t count, int slot, tDeviceInfo * out);
+static bool gb_resolve_slot(const tDeviceInfo * list, uint32_t count, int slot, bool plays, tDeviceInfo * out);
 static void gb_retune(tGbBridge * self);
 static void gb_send_controller(tGbBridge * self, uint32_t id, double value, uint64_t hostTime);
 static void gb_send_slot(tGbBridge * self);
@@ -89,6 +89,7 @@ static void gb_audio_moved(void * user, uint32_t frames, double rate) {
 
     if (rate > 0.0) {
         atomic_store(&self->wantedRate, rate);
+        atomic_store(&self->shownRate, rate);
         gb_send_message(self, "gbRate", (int)rate);
     }
     gb_request_device(self);
@@ -117,6 +118,9 @@ void gb_lock_config_from_host(tGbBridge * self, const char * who) {
 }
 
 static uint32_t gb_snapshot_latency(tGbBridge * self) {
+    if (gb_playing(self)) {
+        return 0;       // notes §79 - nothing it hands the host is late
+    }
     double total = capture_bridge_snapshot_latency(&self->audio);
 
     if (self->instrument) {
@@ -134,6 +138,9 @@ uint32_t gb_internal_latency(tGbBridge * self) {
 }
 
 uint32_t gb_report_latency(tGbBridge * self) {
+    if (gb_playing(self)) {
+        return 0;       // notes §79
+    }
     double total = capture_bridge_latency(&self->audio);
 
     // notes §7
@@ -219,7 +226,7 @@ static void gb_send_controller(tGbBridge * self, uint32_t id, double value, uint
 
 // Peak-hold with a slow decay, which is what makes a meter readable: a true instantaneous peak
 // on a 30 Hz repaint shows almost nothing of a transient.
-static void gb_publish_status(tGbBridge * self, float ** out, int32_t frames, double fill) {
+static void gb_publish_status(tGbBridge * self, const float *const * out, int32_t frames, double fill, float gain) {
     tGbStatus * status            = gb_status(self->statusSlot);
 
     if (status == NULL) {
@@ -235,6 +242,8 @@ static void gb_publish_status(tGbBridge * self, float ** out, int32_t frames, do
                 peak[c] = magnitude;
             }
         }
+
+        peak[c] *= gain;
     }
 
     float       heldLeft          = atomic_load(&status->peakLeft) * 0.85f;
@@ -392,17 +401,21 @@ static void gb_worker_loop(tGbBridge * self) {
         if (!atomic_load(&self->workerQuit) && atomic_exchange(&self->deviceDirty, false)) {
             gb_reconfigure(self);
         }
+
         // notes §71
         if (!atomic_load(&self->workerQuit) && capture_bridge_frames_arrived(&self->audio)) {
             gb_reconfigure(self);
         }
 
+        // notes §80
+        if (!atomic_load(&self->workerQuit) && capture_bridge_rate_moved(&self->audio)) {
+            gb_reconfigure(self);
+        }
         gb_resolve_pending_midi(self);
 
         if (atomic_load(&self->audio.retuneState) == eRetuneRequested) {
             gb_retune(self);
         }
-
         capture_bridge_log_resyncs(&self->audio);
 
         if (atomic_exchange(&self->measurePanic, false)) {
@@ -440,7 +453,7 @@ static void gb_worker_loop(tGbBridge * self) {
             double perMs    = (atomic_load(&self->audio.snapHostRate) > 0.0) ? (atomic_load(&self->audio.snapHostRate) / 1000.0) : 48.0;
             double ringPart = atomic_load(&self->audio.snapSetpoint) / ratio;
             double devPart  = (double)atomic_load(&self->audio.snapDeviceLatency) / ratio;
-            double filtPart = resampler_latency_frames() / ratio;
+            double filtPart = capture_bridge_filter_frames(&self->audio) / ratio;
             double offPart  = (atomic_load(&self->offsetMs) / 1000.0) * atomic_load(&self->audio.snapHostRate);
 
             synthlib_log_line("latency %u smp (%.1f ms) = pipeline %.0f (setpoint would say %.0f: ring "
@@ -468,7 +481,63 @@ void gb_reconfigure(tGbBridge * self) {
     pthread_mutex_unlock(&self->reconfigLock);
 }
 
+// notes §79 - each direction has its own device, and the two lists are numbered apart
+static void gb_turn_direction(tGbBridge * self) {
+    bool plays      = gb_playing(self);
+
+    if ((atomic_load(&self->role) == GB_ROLE_ALIGN) || (plays == self->selectorPlays)) {
+        return;
+    }
+    char uid[DEVICE_UID_LEN];
+
+    pthread_mutex_lock(&self->audio.configLock);
+    gb_capture_live_settings(self);
+    memcpy(uid, self->deviceSelector, sizeof(uid));
+    memcpy(self->deviceSelector, self->otherSelector, sizeof(uid));
+    memcpy(self->otherSelector, uid, sizeof(uid));
+    self->selectorPlays      = plays;
+    self->savedDeviceName[0] = '\0';
+
+    bool remembered = (self->deviceSelector[0] != '\0');
+
+    pthread_mutex_unlock(&self->audio.configLock);
+
+    atomic_store(&self->savedDevicePending, remembered);
+    atomic_store(&self->deviceParamSeen, true);          // a slot that arrives now is a choice, not a restore
+    atomic_store(&self->wantedDevice, remembered ? -1 : 0);
+    atomic_store(&self->wantedRate, 0.0);
+    atomic_store(&self->wantedFrames, 0);
+    atomic_store(&self->wantedChannels, 0);
+    atomic_store(&self->wantedFirstChannel, -1);
+    self->tellPanel          = true;
+    synthlib_log_line("role: %s - %s", plays ? "PLAY OUT" : "CAPTURE", remembered ? "back to its own device" : "no device chosen for it yet");
+
+    if (!remembered) {
+        gb_publish_waiting(self, false, NULL);
+        gb_send_message(self, "gbDeviceSlot", 0);
+    }
+    gb_send_message(self, "gbTitles", 1);
+}
+
+// What the device being opened is set to, for a panel still showing another's
+static void gb_tell_settings(tGbBridge * self, const tDeviceSettings * settings) {
+    self->tellPanel = false;
+    gb_send_message(self, "gbFirstChannel", (int)settings->firstChannel);
+    gb_send_message(self, "gbMode", (settings->captureChannels > 1) ? 1 : 0);
+    gb_send_message(self, "gbTrim", (int)lround(trim_normalized((double)settings->trim) * 100000.0));
+
+    if (settings->frames > 0) {
+        gb_send_message(self, "gbFrames", (int)settings->frames);
+    }
+
+    if (settings->rate > 0.0) {
+        gb_send_message(self, "gbRate", (int)settings->rate);
+    }
+}
+
 static void gb_reconfigure_serialised(tGbBridge * self) {
+    gb_turn_direction(self);
+
     tDeviceInfo list[DEVICE_MAX];
     uint32_t    count = device_enumerate(list, DEVICE_MAX);
     tDeviceInfo chosen;
@@ -520,7 +589,7 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
     // notes §74 - the list changed under us, which is not a choice: follow the device, not its slot
     if (  atomic_exchange(&self->deviceListChanged, false) && (self->deviceSelector[0] != '\0')
        && (index == self->appliedDevice) && !atomic_load(&self->savedDevicePending)) {
-        int slot = gb_slot_for_uid(self->deviceSelector);
+        int slot = gb_slot_for_uid(self->selectorPlays, self->deviceSelector);
 
         if (slot < 0) {
             atomic_store(&self->savedDevicePending, true);
@@ -537,13 +606,13 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
 
     // notes §28
     if (atomic_load(&self->savedDevicePending) && !(self->deviceSelector[0] == '\0')) {
-        found = device_find(self->deviceSelector, true, &chosen);
+        found = device_find(self->deviceSelector, !self->selectorPlays, &chosen);
 
         if (found) {
             atomic_store(&self->savedDevicePending, false);
             gb_publish_waiting(self, false, NULL);
 
-            int slot = gb_slot_for_uid(chosen.uid);
+            int slot = gb_slot_for_uid(self->selectorPlays, chosen.uid);
 
             if (slot >= 0) {
                 atomic_store(&self->wantedDevice, slot);
@@ -560,14 +629,14 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
         }
     } else if (index >= 0) {
         gb_publish_waiting(self, false, NULL);
-        found = gb_resolve_slot(list, count, index, &chosen);
+        found = gb_resolve_slot(list, count, index, self->selectorPlays, &chosen);
     }
 
     // Before any parameter has arrived, the saved UID is what a reopened project has to go on.
     // It is no longer a competing selector: the controller resolves the same UID to the same
     // slot and sets the parameter to match, so what arrives next agrees with what opened here.
     if (!found && (index < 0) && !(self->deviceSelector[0] == '\0')) {
-        found = device_find(self->deviceSelector, true, &chosen);
+        found = device_find(self->deviceSelector, !self->selectorPlays, &chosen);
         synthlib_log_line("no parameter yet - restoring saved uid: %s", found ? chosen.name : "not present");
     }
 
@@ -632,7 +701,7 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
 }
 
 // notes §30
-static bool gb_resolve_slot(const tDeviceInfo * list, uint32_t count, int slot, tDeviceInfo * out) {
+static bool gb_resolve_slot(const tDeviceInfo * list, uint32_t count, int slot, bool plays, tDeviceInfo * out) {
     uint32_t seen = 1;      // slot 0 is None, so the first real device is slot 1
 
     if (slot <= 0) {
@@ -640,7 +709,7 @@ static bool gb_resolve_slot(const tDeviceInfo * list, uint32_t count, int slot, 
     }
 
     for (uint32_t i = 0; i < count; i++) {
-        if (list[i].inputChannels == 0) {
+        if ((plays ? list[i].outputChannels : list[i].inputChannels) == 0) {
             continue;
         }
 
@@ -844,7 +913,8 @@ static void gb_publish_latency_breakdown(tGbBridge * self) {
     atomic_store(&status->ringSamples, (int)(setpoint / ratio));
     atomic_store(&status->deviceSamples, (int)((double)atomic_load(&self->audio.snapDeviceLatency) / ratio));
     atomic_store(&status->deviceBufferSamples, (int)((double)self->audio.openDeviceFrames / ratio));
-    atomic_store(&status->filterSamples, (int)(resampler_latency_frames() / ratio));
+    atomic_store(&status->filterSamples, (int)(capture_bridge_filter_frames(&self->audio) / ratio));
+    atomic_store(&status->hostRate, (int)atomic_load(&self->audio.snapHostRate));
     atomic_store(&status->measuredSamples, (int)self->hardwareSamples);
     atomic_store(&status->measureCompensated, self->measureCompensated ? 1 : 0);
     atomic_store(&status->measuredAtFrames, (int)self->measuredAtFrames);
@@ -859,9 +929,12 @@ static void gb_publish_latency_breakdown(tGbBridge * self) {
     atomic_store(&status->eventsOut, (int)atomic_load(&self->eventsOut));
 }
 
-
 static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info) {
-    tDeviceSettings * settings = gb_ensure_settings(self, info->uid);
+    char              key[DEVICE_UID_LEN];
+
+    gb_settings_key(info->uid, self->selectorPlays, key, sizeof(key));
+
+    tDeviceSettings * settings  = gb_ensure_settings(self, key);
 
     // A rate or buffer size chosen since the last open takes precedence over what was stored,
     // and is then stored itself - so the choice survives the next reopen of the project.
@@ -872,9 +945,10 @@ static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info) {
     if (atomic_load(&self->wantedFrames) > 0) {
         settings->frames = (uint32_t)atomic_exchange(&self->wantedFrames, 0);
     }
-
     // notes §72 - a device picked by hand that has no size of its own yet takes the Buffer the panel shows
-    if (atomic_exchange(&self->deviceChosenByHand, false) && (settings->frames == 0)) {
+    bool              byHand    = atomic_exchange(&self->deviceChosenByHand, false);
+
+    if (byHand && (settings->frames == 0)) {
         int shown = atomic_load(&self->shownFrames);
 
         settings->frames = (uint32_t)((shown > 0) ? shown : GB_FRAMES_SHOWN_DEFAULT);
@@ -889,12 +963,12 @@ static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info) {
         settings->firstChannel = (uint32_t)atomic_exchange(&self->wantedFirstChannel, -1);
     }
     // notes §32
-    uint32_t available = info->inputChannels;
-    uint32_t first     = settings->firstChannel;
-    uint32_t wantCount = settings->captureChannels;
+    uint32_t          available = self->selectorPlays ? info->outputChannels : info->inputChannels;
+    uint32_t          first     = settings->firstChannel;
+    uint32_t          wantCount = settings->captureChannels;
 
     if (available == 0) {
-        synthlib_log_line("device '%s' reports no input channels", info->name);
+        synthlib_log_line("device '%s' reports no %s channels", info->name, self->selectorPlays ? "output" : "input");
         return false;
     }
 
@@ -905,7 +979,7 @@ static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info) {
 
     if ((first + wantCount) > available) {
         wantCount = available - first;      // at least 1, since first < available
-        synthlib_log_line("only %u channel(s) available from %u - capturing %u",
+        synthlib_log_line("only %u channel(s) available from %u - using %u",
                           available - first, first + 1, wantCount);
     }
 
@@ -922,16 +996,32 @@ static bool gb_open_capture_locked(tGbBridge * self, const tDeviceInfo * info) {
         settings->captureChannels = wantCount;
         gb_send_message(self, "gbMode", (int)((wantCount > 1) ? 1 : 0));
     }
+    atomic_store(&self->appliedFirst, (int)first);
 
-    tCaptureBridgeSettings device = {settings->frames, settings->rate, settings->targetMs, first, wantCount};
-    float                  trim   = settings->trim;      // *settings may move while the lock is let go
+    // A host that sends these back unchanged, as it does on opening a project, reopens nothing
+    if (settings->frames > 0) {
+        atomic_store(&self->shownFrames, (int)settings->frames);
+    }
+
+    if (settings->rate > 0.0) {
+        atomic_store(&self->shownRate, settings->rate);
+    }
+
+    if (byHand || self->tellPanel) {
+        gb_tell_settings(self, settings);
+    }
+    tCaptureBridgeSettings device       = {
+        .frames       = settings->frames, .rate     = settings->rate, .targetMs = settings->targetMs,
+        .firstChannel = first,            .channels = wantCount,      .plays    = self->selectorPlays
+    };
+    float                  trim         = settings->trim; // *settings may move while the lock is let go
 
     if (!capture_bridge_open(&self->audio, info, &device)) {
         return false;
     }
     atomic_store(&self->trimGain, trim);
 
-    uint32_t deviceFrames = self->audio.openDeviceFrames;
+    uint32_t               deviceFrames = self->audio.openDeviceFrames;
 
     // Whatever was measured for this device and destination before.
     {
@@ -988,7 +1078,6 @@ static void gb_close_capture_locked(tGbBridge * self) {
         atomic_store(&status->latencySamples, 0);
         status->deviceName[0] = '\0';
     }
-
     capture_bridge_close(&self->audio);
 }
 
@@ -1017,6 +1106,7 @@ tGbBridge * gb_bridge_create(bool instrument) {
     atomic_store(&self->trimGain, 1.0f);
     atomic_store(&self->wantedDevice, -1);
     atomic_store(&self->wantedFirstChannel, -1);
+    atomic_store(&self->appliedFirst, -1);
     self->measureState        = eMeasureIdle;
     self->appliedDevice       = -1;
 
@@ -1213,7 +1303,7 @@ void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sa
         atomic_store(&self->offsetDirty, true);
         gb_wake_worker(self);
     } else if (id == kParamRole) {
-        int wanted = (value < 0.5) ? GB_ROLE_CAPTURE : GB_ROLE_ALIGN;
+        int wanted = gb_role_of(value);
 
         if (wanted != atomic_exchange(&self->role, wanted)) {
             gb_request_device(self);       // params notes §6 - aligning holds no device
@@ -1230,7 +1320,7 @@ void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sa
     } else if (id == kParamRate) {
         int index = (int)(value * (double)(gGbRateCount - 1) + 0.5);
 
-        if (gGbRates[index] != atomic_load(&self->wantedRate)) {
+        if (gGbRates[index] != atomic_exchange(&self->shownRate, gGbRates[index])) {
             atomic_store(&self->wantedRate, gGbRates[index]);
             gb_request_device(self);
         }
@@ -1244,14 +1334,14 @@ void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sa
     } else if (id == kParamFirstChannel) {
         int wanted = (int)(value * (double)(GB_MAX_FIRST_CHANNEL - 1) + 0.5);
 
-        atomic_store(&self->wantedFirstChannel, wanted);
-        gb_request_device(self);
+        if ((wanted != atomic_load(&self->appliedFirst)) || (atomic_load(&self->wantedFirstChannel) >= 0)) {
+            atomic_store(&self->wantedFirstChannel, wanted);
+            gb_request_device(self);
+        }
     } else if (id == kParamFrames) {
         int index = (int)(value * (double)(gGbFrameCount - 1) + 0.5);
 
-        atomic_store(&self->shownFrames, gGbFrames[index]);   // notes §72
-
-        if (gGbFrames[index] != atomic_load(&self->wantedFrames)) {
+        if (gGbFrames[index] != atomic_exchange(&self->shownFrames, gGbFrames[index])) {     // notes §72
             atomic_store(&self->wantedFrames, gGbFrames[index]);
             gb_request_device(self);
         }
@@ -1371,7 +1461,7 @@ static void gb_render_from_host(tGbBridge * self, float ** out, const float *con
         atomic_store(&status->hostInputPresent,
                      ((double)self->hostSilentFrames < (self->audio.hostRate * 2.0)) ? 1 : 0);
     }
-    gb_publish_status(self, out, frames, 0.0);
+    gb_publish_status(self, (const float *const *)out, frames, 0.0, 1.0f);
 }
 
 void gb_bridge_render(tGbBridge * self, float ** out, const float *const * in, int32_t inChannels,
@@ -1383,13 +1473,11 @@ void gb_bridge_render(tGbBridge * self, float ** out, const float *const * in, i
         gb_render_from_host(self, out, in, inChannels, frames, blockHostTime);
         return;
     }
-
     double fill = 0.0;
 
     if (!capture_bridge_render(&self->audio, out, frames, atomic_load(&self->trimGain), &fill)) {
         return;
     }
-
     gb_run_measurement(self, out, frames, blockHostTime, fill);
 
     {
@@ -1430,8 +1518,23 @@ void gb_bridge_render(tGbBridge * self, float ** out, const float *const * in, i
             atomic_store(&status->measurePhase, (int)self->measureState);
         }
     }
-    gb_publish_status(self, out, frames, fill);
+    gb_publish_status(self, (const float *const *)out, frames, fill, 1.0f);
 
     capture_bridge_render_done(&self->audio);
 }
 
+// notes §79 - false: nothing played it, so the host keeps its sound
+bool gb_bridge_play(tGbBridge * self, const float *const * in, int32_t inChannels, int32_t frames) {
+    double        fill              = 0.0;
+    float         gain              = atomic_load(&self->trimGain);
+
+    if (  atomic_load(&self->offlineRender) || (in == NULL) || (inChannels < 1) || (in[0] == NULL)
+       || !self->audio.plays
+       || !capture_bridge_play(&self->audio, in, (uint32_t)inChannels, frames, gain, &fill)) {
+        return false;
+    }
+    const float * both[GB_CHANNELS] = {in[0], ((inChannels > 1) && (in[1] != NULL)) ? in[1] : in[0]};
+
+    gb_publish_status(self, both, frames, fill, gain);
+    return true;
+}

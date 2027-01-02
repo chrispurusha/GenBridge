@@ -60,8 +60,7 @@ void gb_bridge_unwatch_devices(tGbBridge * self);
 void gb_bridge_set_active(tGbBridge * self, bool active);
 
 // What the host declared, and whether it intends to render faster than realtime.
-void gb_bridge_setup_processing(tGbBridge * self, double sampleRate, int32_t maxBlockFrames,
-                                bool offline);
+void gb_bridge_setup_processing(tGbBridge * self, double sampleRate, int32_t maxBlockFrames, bool offline);
 
 // The transport started: the block timeline starts again with it.
 void gb_bridge_processing_started(tGbBridge * self);
@@ -74,22 +73,25 @@ uint64_t gb_bridge_block_begin(tGbBridge * self, int32_t frames);
 
 // A parameter change, already reduced to its last point. sampleOffset places a controller inside
 // the block exactly as a note is placed.
-void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sampleOffset,
-                         uint64_t blockHostTime);
+void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sampleOffset, uint64_t blockHostTime);
 
 // notes §4
 void gb_bridge_measure_trigger(tGbBridge * self, bool sawPress, bool held);
 
-typedef enum { eGbNoteOn = 0, eGbNoteOff, eGbPolyPressure } tGbNoteKind;
+typedef enum {
+    eGbNoteOn = 0,
+    eGbNoteOff,
+    eGbPolyPressure
+} tGbNoteKind;
 
 // A note event on its way to the hardware. Velocity and pressure arrive as VST3 does them, 0..1,
 // and are converted here so the one set of rules applies wherever they come from.
-void gb_bridge_note(tGbBridge * self, tGbNoteKind kind, int16_t channel, int16_t pitch,
-                    float value, int32_t sampleOffset, uint64_t blockHostTime);
+void gb_bridge_note(tGbBridge * self, tGbNoteKind kind, int16_t channel, int16_t pitch, float value, int32_t sampleOffset, uint64_t blockHostTime);
 
 // notes §5
-void gb_bridge_render(tGbBridge * self, float ** out, const float * const * in, int32_t inChannels,
-                      int32_t frames, uint64_t blockHostTime);
+// In place of render, in the play-out role. False: nothing took it, so the host should keep its sound
+bool gb_bridge_play(tGbBridge * self, const float *const * in, int32_t inChannels, int32_t frames);
+void gb_bridge_render(tGbBridge * self, float ** out, const float *const * in, int32_t inChannels, int32_t frames, uint64_t blockHostTime);
 
 // notes §6
 bool gb_bridge_set_state(tGbBridge * self, const char * blob, size_t length);

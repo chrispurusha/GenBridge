@@ -145,7 +145,7 @@ bool gb_param_info(int32_t index, bool instrument, tGbParamInfo * out) {
         case kParamRole:
             out->id                = kParamRole;
             name_it(out, "Role", "Role", NULL);
-            out->stepCount         = 1;
+            out->stepCount         = 2;
             out->list              = true;
             out->automatable       = !instrument; // the instrument always captures
             return true;
@@ -222,14 +222,25 @@ static int slot_of(double normalized, int slots) {
     return (slot < 0) ? 0 : ((slot >= slots) ? (slots - 1) : slot);
 }
 
-bool gb_param_text(uint32_t id, double normalized, char * out, unsigned long len) {
+// gbParams.h notes §8
+int gb_role_of(double normalized) {
+    static const int kRole[3] = {GB_ROLE_CAPTURE, GB_ROLE_PLAY, GB_ROLE_ALIGN};
+
+    return kRole[slot_of(normalized, 3)];
+}
+
+double gb_role_normalized(int role) {
+    return (role == GB_ROLE_ALIGN) ? 1.0 : ((role == GB_ROLE_PLAY) ? 0.5 : 0.0);
+}
+
+bool gb_param_text(uint32_t id, double normalized, bool plays, char * out, unsigned long len) {
     if ((out == NULL) || (len == 0)) {
         return false;
     }
 
     switch (id) {
         case kParamDevice:
-            gb_input_device_name(gb_device_slot(normalized), out, len);
+            gb_device_name(plays, gb_device_slot(normalized), out, len);
             return true;
 
         case kParamTrim:
@@ -286,7 +297,8 @@ bool gb_param_text(uint32_t id, double normalized, char * out, unsigned long len
             return true;
 
         case kParamRole:
-            snprintf(out, len, "%s", (normalized < 0.5) ? "Capture" : "Align recording");
+            snprintf(out, len, "%s", (gb_role_of(normalized) == GB_ROLE_CAPTURE) ? "Capture"
+                     : ((gb_role_of(normalized) == GB_ROLE_PLAY) ? "Play out" : "Align recording"));
             return true;
 
         case kParamBypass:

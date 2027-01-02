@@ -34,6 +34,7 @@
 #include "ring.h"
 
 #define GM_MARGIN          (1.25)   // notes §3
+#define GM_SAFETY_MS       (1.5)    // notes §3 - for late callbacks: SynthLib's captureBridge notes §43
 #define GM_MAX_CALLBACK    (4096)   // frames a device may hand over in one call
 
 typedef struct {
@@ -381,7 +382,7 @@ static void open_engine(void) {
     e->ratio        = e->inRate / e->outRate;
 
     // notes §3
-    double       floor      = ((double)e->outFrames * e->ratio) + (double)e->inFrames + (2.0 * RESAMPLER_TAPS);
+    double       floor      = ((double)e->outFrames * e->ratio) + (double)e->inFrames + ((GM_SAFETY_MS / 1000.0) * e->inRate);
 
     e->setpoint     = (floor * GM_MARGIN) + ((gConfig.safetyMs / 1000.0) * e->inRate);
 

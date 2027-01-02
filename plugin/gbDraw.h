@@ -69,10 +69,11 @@ typedef struct {
 // notes §2
 int gb_device_slot(double normalized);             // normalised -> slot index
 double gb_device_normalized(int slot);             // slot index -> normalised
-int gb_input_device_count(void);                   // how many slots point at something real
-int gb_input_device_channels(int index);           // input channels on that slot; 0 = not known
-void gb_input_device_name(int slot, char * out, unsigned long len);
-int gb_slot_for_uid(const char * uid);             // -1 when the device is not present
+// plays: the devices there are to play out of, a list of their own; otherwise those to capture
+int gb_device_count(bool plays);                   // how many slots point at something real
+int gb_device_channels(bool plays, int index);     // channels on that slot; 0 = not known
+void gb_device_name(bool plays, int slot, char * out, unsigned long len);
+int gb_slot_for_uid(bool plays, const char * uid); // -1 when the device is not present
 void gb_device_list_invalidate(void);              // after a change, so the next read is fresh
 
 void gb_draw_init(void);
@@ -100,6 +101,8 @@ void gb_draw_set_values(double device, double rate, double frames, double trim, 
 typedef struct {
     double         extraLatency;    // normalised
     bool           aligning;        // the effect is in the Align role
+    bool           playing;         // ... or plays this track out of a device (params notes §8)
+    bool           bypassed;
     bool           autoSet;         // this instance's Extra Latency was set by an aligning one
     tGbAlignStatus status;          // the Align role's findings
 } tGbDrawAlign;

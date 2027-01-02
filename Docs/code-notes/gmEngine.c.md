@@ -25,11 +25,10 @@ same path; a direct copy inside one callback would save the ring's few milliseco
 ## 3. the setpoint (`open_engine()`)
 
 The floor is the proof of concept's: one output block's worth of input, plus a whole input block (the fill
-sawtooths by that much from block granularity alone), plus the resampler's reach (2 x RESAMPLER_TAPS). x1.25
+sawtooths by that much from block granularity alone), plus 1.5 ms for late callbacks (2 x RESAMPLER_TAPS until 2027-01-02, 2.7 ms at 48 kHz; captureBridge notes §43). x1.25
 on top is GenBridge's margin (GB_AUTO_MARGIN), and the Safety row adds milliseconds beyond that. At 32-sample
-buffers that is 240 frames, 5 ms, and 2.5 minutes Helix -> QU-24 ran with no dropout. The 2 x TAPS term is
-the largest part and is probably needed only right after a resync, when the resampler has no history - a
-tighter floor is in todo.
+buffers that is 240 frames, 5 ms, and 2.5 minutes Helix -> QU-24 ran with no dropout. With 1.5 ms it is
+about 170 frames, 3.6 ms; not yet run as long.
 
 ## 4. buffer sizes (`claim_buffer()`, `release()`)
 

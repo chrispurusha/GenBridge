@@ -117,3 +117,12 @@ was pressed does not hang on the hardware.
 
 An Audio Unit host bypasses an effect through `kAudioUnitProperty_BypassEffect`, which the
 wrapper handles by itself; the parameter is there too, and either one bypasses.
+
+## 8. Play out (2027-01-02)
+
+THE EFFECT'S THIRD ROLE. Last on the host's main track, it plays the mix out of a device of its own, at that device's
+rate and on its clock, whatever device and rate the host itself is set to, and hands the host silence. What it could not
+play (no device, one unplugged, an export, the bypass) it hands on untouched.
+
+`GB_ROLE_PLAY` is 2 but sits halfway along the parameter: Align was 1.0 before there were three, and a saved project or
+automation still says so. `gb_role_of()` and `gb_role_normalized()` are the only places that know.

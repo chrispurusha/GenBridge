@@ -187,3 +187,10 @@ they happen to appear in, which is what a class gave for free and a C file does 
 
 The device, its ring, resampler and drift loop, and the block timing are SynthLib's `audio/captureBridge.c` since 2026-12-28, for another plug-in to use too.
 What only GenBridge has stayed here: MIDI, Measure, the saved settings and the panel. `gb_audio_moved()` is how another GenBridge on the same device tells this one.
+
+## 22. `otherSelector`, `selectorPlays` (2027-01-02)
+
+Capturing and playing out each remember their own device. `deviceSelector` is the one in use; `otherSelector` is the
+other direction's. They change places when the role turns (gbBridge notes §79). The state writes them as `active=` and
+`other=`, and a played device's own settings under `out|<uid>`, as one interface can be captured from and played out of
+on different channels. An older GenBridge opening such a project ignores what it does not know and captures.

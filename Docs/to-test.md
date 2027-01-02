@@ -184,3 +184,10 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
 
 - [ ] **The engine moved to SynthLib (2026-12-28).** GenBridge should be just as it was: open a set that uses it, play, change the buffer size and the
   device. Six simulated sessions gave the same output before and after, and the Analog Keys opened with the same latency; not yet tried in Live.
+
+- [ ] **Play out of a device (2027-01-02).** README, "Playing out of another device"; gbParams notes §8. In Live, set to some other device or rate: GenBridge last on
+  Main, Role "Play out of a device", choose the card. The mix comes from the card, Live's own output is silent, under and resync stay 0 for a long play, and the Delay
+  row reads about 15 ms. Then: export (the file holds the mix), unplug the card (the mix goes to Live's output) and plug it back, turn the role to Capture and back (each has
+  its own device), save and reopen. Checked so far only from tools/vst3check, on the CalDigit at 48 kHz and the speakers at 44.1 kHz.
+- [ ] **Shorter, steadier buffer (2027-01-02).** captureBridge notes §40-44. Captures report about 1.5 ms less latency at 48 kHz. In a busy set: under and resync stay 0, no click
+  on saving, and the latency no longer changes by itself. The same for the Monitor at its smallest buffers.

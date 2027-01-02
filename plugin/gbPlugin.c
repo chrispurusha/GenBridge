@@ -158,7 +158,12 @@ static bool bypassed(tGbPlugin * g) {
 
 // params notes §6 - only the effect can be put in the Align role
 static bool aligning(tGbPlugin * g) {
-    return !g->instrument && (atomic_load(&g->values[kParamRole]) >= 0.5);
+    return !g->instrument && (gb_role_of(atomic_load(&g->values[kParamRole])) == GB_ROLE_ALIGN);
+}
+
+// params notes §8
+static bool playing(tGbPlugin * g) {
+    return !g->instrument && (gb_role_of(atomic_load(&g->values[kParamRole])) == GB_ROLE_PLAY);
 }
 
 // An aligning instance setting this one's Extra Latency - from the align thread (gbAlign notes §1).
@@ -171,9 +176,13 @@ static void gb_align_apply(void * owner, double extraMs) {
     synthlib_plugin_param_edited(g, kParamExtraLatency, v);
 }
 
+static int role_now(tGbPlugin * g) {
+    return g->instrument ? GB_ROLE_CAPTURE : gb_role_of(atomic_load(&g->values[kParamRole]));
+}
+
 // The role decides what we report, so the host has to read it again when it changes.
-static void role_changed(tGbPlugin * g, bool before) {
-    if (aligning(g) != before) {
+static void role_changed(tGbPlugin * g, int before) {
+    if (role_now(g) != before) {
         synthlib_plugin_latency_changed(g);
     }
 }
@@ -242,6 +251,9 @@ static void gb_on_bridge_message(void * user, const char * id, int value) {
         }
         param = frames ? kParamFrames : kParamRate;
         v     = (double)index / (double)(count - 1);
+    } else if (strcmp(id, "gbTrim") == 0) {
+        param = kParamTrim;
+        v     = (double)value / 100000.0;
     } else if (strcmp(id, "gbSource") == 0) {
         param = kParamSource;
         v     = (value > 0) ? 1.0 : 0.0;
@@ -322,14 +334,12 @@ static bool gb_param_info_cb(const tSynthLibPluginDesc * desc, void * inst, uint
 
 static bool gb_param_text_cb(const tSynthLibPluginDesc * desc, void * inst, uint32_t id,
                              double normalized, char * out, size_t len) {
-    (void)inst;
-
     // THE DESTINATION LIST NEEDS A CLIENT, and a VST3 controller may be asked for the names before
     // any processor - which is what makes one - exists. Idempotent, so cheap to insist on.
     if (desc->isInstrument && (id == (uint32_t)kParamMidiDest)) {
         gb_midi_init();
     }
-    return gb_param_text(id, normalized, out, (unsigned long)len);
+    return gb_param_text(id, normalized, (inst != NULL) && playing((tGbPlugin *)inst), out, (unsigned long)len);
 }
 
 // A CONTROLLER, ON A CHANNEL, BECOMES ITS OWN PARAMETER - see GB_CC_BASE. Per channel rather than
@@ -351,7 +361,7 @@ static bool gb_midi_mapping_cb(const tSynthLibPluginDesc * desc, void * inst, ui
 // editor on that format. Stamped "now", which is what a change with no block behind it means.
 static void gb_set_param(void * inst, uint32_t id, double normalized) {
     tGbPlugin * g      = (tGbPlugin *)inst;
-    bool        before = aligning(g);
+    int         before = role_now(g);
 
     if (id < (uint32_t)kParamCount) {
         atomic_store(&g->values[id], normalized);
@@ -411,7 +421,7 @@ static void gb_param_points(void * inst, uint32_t id, const tSynthLibParamPoint 
         return;
     }
     // Everything else is a level, and a level is where it settles.
-    bool before = aligning(g);
+    int before = role_now(g);
 
     if (id < (uint32_t)kParamCount) {
         atomic_store(&g->values[id], points[count - 1].value);
@@ -490,14 +500,14 @@ static uint32_t gb_state_params(const tSynthLibPluginDesc * desc, const void * d
                   (ms - GB_OFFSET_MIN_MS) / (GB_OFFSET_MAX_MS - GB_OFFSET_MIN_MS));
     }
     put_value(out, capacity, &count, kParamExtraLatency, active.extraLatencyMs / GB_EXTRA_LATENCY_MAX_MS);
-    put_value(out, capacity, &count, kParamRole, (active.role == GB_ROLE_ALIGN) ? 1.0 : 0.0);
+    put_value(out, capacity, &count, kParamRole, gb_role_normalized(active.role));
 
     if (!active.valid) {
         return count;
     }
     gb_device_list_invalidate();
 
-    int slot = gb_slot_for_uid(active.uid);
+    int slot = gb_slot_for_uid(active.role == GB_ROLE_PLAY, active.uid);
 
     if (slot >= 0) {
         put_value(out, capacity, &count, kParamDevice, gb_device_normalized(slot));
@@ -548,7 +558,7 @@ static void gb_set_state(void * inst, const void * data, size_t len) {
     if ((data == NULL) || (len == 0u)) {
         return;
     }
-    bool                before = aligning(g);
+    int                 before = role_now(g);
 
     gb_bridge_set_state(g->bridge, (const char *)data, len);
 
@@ -658,8 +668,8 @@ static void gb_set_processing(void * inst, bool running) {
 }
 
 static uint32_t gb_latency_samples(void * inst) {
-    // An aligning instance adds nothing to the recording track it sits on
-    if (aligning((tGbPlugin *)inst)) {
+    // An aligning instance adds nothing to the recording track it sits on, nor a playing one to the mix it hands on
+    if (aligning((tGbPlugin *)inst) || playing((tGbPlugin *)inst)) {
         return 0;
     }
     return gb_bridge_latency(((tGbPlugin *)inst)->bridge);
@@ -705,6 +715,22 @@ static void gb_probe_host_input(tGbPlugin * g, const float *const * in, uint32_t
                       audible ? "PRESENT" : "none");
 }
 
+static void pass_through(const float *const * in, uint32_t numIn, float ** out, uint32_t frames) {
+    for (uint32_t c = 0; c < (uint32_t)GB_CHANNELS; c++) {
+        const float * from = ((in != NULL) && (numIn > 0u)) ? in[(c < numIn) ? c : (numIn - 1u)] : NULL;
+
+        if (out[c] == NULL) {
+            continue;
+        }
+
+        if (from == NULL) {
+            memset(out[c], 0, (size_t)frames * sizeof(float));
+        } else if (from != out[c]) {
+            memmove(out[c], from, (size_t)frames * sizeof(float));
+        }
+    }
+}
+
 // THE HOST'S OWN INPUT, HANDED STRAIGHT ON. Which of the two sources the bridge uses is its decision
 // (Capture Source); this only makes sure both are available to it. A NULL input is the host having
 // routed nothing, which the bridge treats as silence rather than as an error.
@@ -719,23 +745,27 @@ static void gb_process(void * inst, const float *const * in, uint32_t numIn, flo
 
     // gbAlign notes §1 - the recording track's audio passes through untouched while it is measured
     if (aligning(g)) {
-        for (uint32_t c = 0; c < (uint32_t)GB_CHANNELS; c++) {
-            const float * from = ((in != NULL) && (numIn > 0u)) ? in[(c < numIn) ? c : (numIn - 1u)] : NULL;
-
-            if (out[c] == NULL) {
-                continue;
-            }
-
-            if (from == NULL) {
-                memset(out[c], 0, (size_t)frames * sizeof(float));
-            } else if (from != out[c]) {
-                memmove(out[c], from, (size_t)frames * sizeof(float));
-            }
-        }
+        pass_through(in, numIn, out, frames);
 
         bool recording = (transport != NULL) && transport->valid && transport->recording;
 
         gb_align_receiver_write(g->alignReceiver, in, numIn, frames, rate, recording);
+        return;
+    }
+
+    // params notes §8 - the mix goes out to the device and the host gets silence; what was not played stays the host's
+    if (playing(g)) {
+        if (bypassed(g) || !gb_bridge_play(g->bridge, in, (int32_t)numIn, (int32_t)frames)) {
+            pass_through(in, numIn, out, frames);
+            return;
+        }
+
+        for (uint32_t c = 0; c < (uint32_t)GB_CHANNELS; c++) {
+            if (out[c] != NULL) {
+                memset(out[c], 0, (size_t)frames * sizeof(float));
+            }
+        }
+
         return;
     }
 
@@ -894,7 +924,12 @@ static void gb_sync(void * user, bool instrument) {
 
     memset(&align, 0, sizeof(align));
     align.extraLatency = synthlib_plugin_param_value(g, kParamExtraLatency);
-    align.aligning     = !instrument && (synthlib_plugin_param_value(g, kParamRole) >= 0.5);
+
+    int          role = gb_role_of(synthlib_plugin_param_value(g, kParamRole));
+
+    align.aligning     = !instrument && (role == GB_ROLE_ALIGN);
+    align.playing      = !instrument && (role == GB_ROLE_PLAY);
+    align.bypassed     = synthlib_plugin_param_value(g, kParamBypass) >= 0.5;
     align.autoSet      = gb_align_sender_auto_set(g->alignSender);
     gb_align_receiver_status(g->alignReceiver, &align.status);
     gb_draw_set_align(&align);

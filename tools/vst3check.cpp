@@ -1327,6 +1327,215 @@ static void midi_out_test(IPluginFactory * factory, IPluginFactory2 * factory2, 
     inst->release();
 }
 
+// notes §51 - the play-out role on a real device, with a tone at -100 dB. Reads the figures off the panel's own status
+static int run_play(IAudioProcessor * proc, int blocks, int32 mode, bool realTime, IParameterChanges * change, float * mostOut) {
+    static double phase = 0.0;
+    float         in[2][128], out[2][128];
+    float *       ins[2]  = { in[0], in[1] };
+    float *       outs[2] = { out[0], out[1] };
+    int           handedBack = 0;
+
+    *mostOut = 0.0f;
+
+    for (int block = 0; block < blocks; block++) {
+        for (int i = 0; i < 128; i++) {
+            in[0][i] = in[1][i] = 1.0e-5f * (float)sin(phase);
+            phase   += 2.0 * M_PI * 440.0 / 48000.0;
+        }
+        ProcessData     data;
+        AudioBusBuffers inBus, outBus;
+
+        memset(&data, 0, sizeof(data));
+        memset(&inBus, 0, sizeof(inBus));
+        memset(&outBus, 0, sizeof(outBus));
+        inBus.numChannels      = outBus.numChannels = 2;
+        inBus.channelBuffers32 = ins;
+        outBus.channelBuffers32 = outs;
+        data.numSamples = 128;
+        data.numInputs  = data.numOutputs = 1;
+        data.inputs     = &inBus;
+        data.outputs    = &outBus;
+        data.symbolicSampleSize    = kSample32;
+        data.processMode           = mode;
+        data.inputParameterChanges = (block == 0) ? change : nullptr;
+        proc->process(data);
+
+        bool same = true;
+
+        for (int i = 0; i < 128; i++) {
+            *mostOut = fmaxf(*mostOut, fabsf(out[0][i]));
+            same     = same && (out[0][i] == in[0][i]) && (out[1][i] == in[1][i]);
+        }
+        handedBack += same ? 1 : 0;
+
+        if (realTime) {
+            pace_to_deadline(AudioConvertNanosToHostTime((uint64_t)((128.0 / 48000.0) * 1.0e9)));
+        }
+    }
+    return handedBack;
+}
+
+static const tGbStatus * status_playing(const char * name) {
+    for (uint32_t i = 0; (gStatusFn != nullptr) && (i < GB_STATUS_SLOTS); i++) {
+        tGbStatus * status = gStatusFn(i);
+
+        if ((status != nullptr) && atomic_load(&status->active) && (strstr(status->deviceName, name) != nullptr)) {
+            return status;
+        }
+    }
+    return nullptr;
+}
+
+static std::string uid_of_output(const char * name) {
+    AudioObjectPropertyAddress at = { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    AudioObjectID              ids[64];
+    UInt32                     size = sizeof(ids);
+    std::string                found;
+
+    AudioObjectGetPropertyData(kAudioObjectSystemObject, &at, 0, nullptr, &size, ids);
+
+    const UInt32 count = size / (UInt32)sizeof(ids[0]);
+
+    for (UInt32 i = 0; i < count; i++) {
+        CFStringRef text = nullptr;
+        char        words[256] = "";
+        UInt32      bytes = 0;
+
+        at = { kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain };
+
+        if ((AudioObjectGetPropertyDataSize(ids[i], &at, 0, nullptr, &bytes) != noErr) || (bytes == 0)) {
+            continue;
+        }
+        at   = { kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+        size = sizeof(text);
+
+        if (AudioObjectGetPropertyData(ids[i], &at, 0, nullptr, &size, &text) != noErr) {
+            continue;
+        }
+        CFStringGetCString(text, words, sizeof(words), kCFStringEncodingUTF8);
+        CFRelease(text);
+
+        if (strstr(words, name) == nullptr) {
+            continue;
+        }
+        at.mSelector = kAudioDevicePropertyDeviceUID;
+        size         = sizeof(text);
+
+        if (AudioObjectGetPropertyData(ids[i], &at, 0, nullptr, &size, &text) == noErr) {
+            CFStringGetCString(text, words, sizeof(words), kCFStringEncodingUTF8);
+            CFRelease(text);
+            found = words;
+        }
+    }
+    return found;
+}
+
+static void play_out_test(IPluginFactory * factory, const TUID processorCid, IEditController * ctrl, FUnknown * hostApp,
+                          const char * name) {
+    std::string       uid  = uid_of_output(name);
+    IComponent *      comp = nullptr;
+    IAudioProcessor * proc = nullptr;
+    float             most = 0.0f;
+
+    printf("\nplaying out of '%s' (%s), a tone at -100 dB\n", name, uid.c_str());
+    check("the device exists and has outputs", !uid.empty());
+    factory->createInstance(processorCid, IComponent::iid, (void **)&comp);
+
+    if (uid.empty() || (comp == nullptr)) {
+        return;
+    }
+    comp->initialize(hostApp);
+    comp->queryInterface(IAudioProcessor::iid, (void **)&proc);
+
+    ProcessSetup setup;
+
+    memset(&setup, 0, sizeof(setup));
+    setup.processMode        = kRealtime;
+    setup.symbolicSampleSize = kSample32;
+    setup.maxSamplesPerBlock = 128;
+    setup.sampleRate         = 48000.0;
+
+    static const std::string kRateText[4] = { "44100.0", "48000.0", "88200.0", "96000.0" };     // gGbRates
+    MemStream saved;
+
+    saved.buf = "GENBRIDGE3\nactive=" + uid + "\nother=capture-uid, with comma\nrole=play\n"
+                "dev=0,0.0,0.000,4,2,0.2500," + uid + "\ndev=128," + (gHaveRate ? kRateText[(int)((gRateValue * 3.0) + 0.5)] : std::string("0.0"))
+                + ",0.000,0,2,0.5000,out|" + uid + "\n";
+    check("loads a play-out state", comp->setState(&saved) == kResultOk);
+    proc->setupProcessing(setup);
+    comp->setActive(true);
+    (void)run_play(proc, 750, kRealtime, true, nullptr, &most);
+
+    const tGbStatus * status = status_playing(name);
+
+    check("the device is open and named on the panel", status != nullptr);
+
+    int handed = run_play(proc, 3000, kRealtime, true, nullptr, &most);
+
+    check("the host gets silence, and no block back", (handed == 0) && (most == 0.0f));
+    check("it reports no latency to the host", proc->getLatencySamples() == 0);
+
+    if (status != nullptr) {
+        printf("    device at %d Hz, %d frames; ring %d + device %d + filter %d = %.1f ms; fill %.0f of %.0f, drift %.1f ppm, under %d, resync %d\n",
+               atomic_load(&status->deviceRate), atomic_load(&status->deviceFrames), atomic_load(&status->ringSamples), atomic_load(&status->deviceSamples),
+               atomic_load(&status->filterSamples),
+               (atomic_load(&status->ringSamples) + atomic_load(&status->deviceSamples) + atomic_load(&status->filterSamples)) / 48.0,
+               atomic_load(&status->fillFrames), atomic_load(&status->setpointFrames), atomic_load(&status->driftPpm),
+               atomic_load(&status->underruns), atomic_load(&status->resyncs));
+        check("it ran without a gap", (atomic_load(&status->underruns) == 0) && (atomic_load(&status->resyncs) == 0));
+        check("the meter is after the trim (0.5)", fabsf(atomic_load(&status->peakLeft) - 0.5e-5f) < 0.5e-6f);
+    }
+    MemStream back;
+
+    comp->getState(&back);
+    check("saved as playing out, with both devices and both sets of channels",
+          (back.buf.find("role=play\n") != std::string::npos) && (back.buf.find("active=" + uid + "\n") != std::string::npos)
+          && (back.buf.find("other=capture-uid, with comma\n") != std::string::npos)
+          && (back.buf.find(",4,2,0.2500," + uid + "\n") != std::string::npos)
+          && (back.buf.find(",0,2,0.5000,out|" + uid + "\n") != std::string::npos));
+
+    // ---- an export gets the sound itself
+    comp->setActive(false);
+    setup.processMode = kOffline;
+    proc->setupProcessing(setup);
+    comp->setActive(true);
+    handed = run_play(proc, 2000, kOffline, false, nullptr, &most);
+    check("an export gets every block of the sound, untouched", handed == 2000);
+    comp->setActive(false);
+    setup.processMode = kRealtime;
+    proc->setupProcessing(setup);
+    comp->setActive(true);
+
+    for (int s = 0; (s < 12) && ((status = status_playing(name)) == nullptr); s++) {     // some take seconds to open
+        (void)run_play(proc, 200, kRealtime, true, nullptr, &most);
+    }
+    (void)run_play(proc, 400, kRealtime, true, nullptr, &most);
+    check("and it plays on afterwards, without a gap", (run_play(proc, 1200, kRealtime, true, nullptr, &most) == 0) && (most == 0.0f)
+          && (status != nullptr) && (atomic_load(&status->underruns) == 0) && (atomic_load(&status->resyncs) == 0));
+
+    // ---- back to capturing: its own device, which is absent here, and nothing held open
+    ParamID    roleId   = 0;
+    ParamValue roleZero = 0.0;
+
+    if (param_value_for(ctrl, "Role", "Capture", true, &roleId, &roleZero)) {
+        OneChange capture(roleId, roleZero);
+
+        (void)run_play(proc, 500, kRealtime, true, &capture, &most);
+        check("back in Capture the output device is let go", status_playing(name) == nullptr);
+        MemStream third;
+
+        comp->getState(&third);
+        check("and the two devices have changed places", (third.buf.find("active=capture-uid, with comma\n") != std::string::npos)
+              && (third.buf.find("other=" + uid + "\n") != std::string::npos) && (third.buf.find("role=play") == std::string::npos));
+    } else {
+        check("the Role parameter is there", false);
+    }
+    comp->setActive(false);
+    proc->release();
+    comp->terminate();
+    comp->release();
+}
+
 int main(int argc, char ** argv) {
     if (argc < 2) {
         printf("usage: vst3check <plugin.vst3> [--block N]\n");
@@ -1339,6 +1548,7 @@ int main(int argc, char ** argv) {
         printf("  --channel N       the plug-in's MIDI Channel, 1-16 (default Source)\n");
         printf("  --rate HZ         the device rate the plug-in asks for: 44100, 48000, 88200 or 96000\n");
         printf("  --shared NAME     ONLY two effects sharing the named device's buffer size, then exit\n");
+        printf("  --out NAME        ONLY the play-out role on the named output, at -100 dB, then exit\n");
         return 2;
     }
 
@@ -1348,10 +1558,13 @@ int main(int argc, char ** argv) {
     int          measureRuns = 1;
     const char * playBuffer = nullptr;
     const char * sharedName = nullptr;
+    const char * outName    = nullptr;
 
     for (int i = 2; i < argc; i++) {
         if ((strcmp(argv[i], "--shared") == 0) && ((i + 1) < argc)) {
             sharedName = argv[i + 1];
+        } else if ((strcmp(argv[i], "--out") == 0) && ((i + 1) < argc)) {
+            outName = argv[i + 1];
         } else if ((strcmp(argv[i], "--block") == 0) && ((i + 1) < argc)) {
             maxBlock = atoi(argv[i + 1]);
         } else if ((strcmp(argv[i], "--play") == 0) && ((i + 2) < argc)) {
@@ -1509,6 +1722,14 @@ int main(int argc, char ** argv) {
                        to_ascii(info.title).c_str(), info.stepCount);
             }
         }
+    }
+
+    // notes §51
+    if ((outName != nullptr) && (controller != nullptr)) {
+        play_out_test(factory, processorCid, controller, &hostApp, outName);
+        printf("\n%s (%d failure%s)\n", (gFailures == 0) ? "all checks passed" : "CHECKS FAILED",
+               gFailures, (gFailures == 1) ? "" : "s");
+        return (gFailures == 0) ? 0 : 1;
     }
 
     // notes §49 - --shared runs only the shared-device check: the rest would open other devices

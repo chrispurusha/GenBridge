@@ -666,3 +666,14 @@ awaited destination (§76) is adopted at once rather than at the next one-second
 ## 79. what a late callback does not mean (`gb_frames_ahead()`, `burstAhead`)
 
 In SynthLib since 2026-12-28, with the code: `captureBridge.md` §4.
+
+## 79. Playing out (2027-01-02)
+
+SynthLib's captureBridge notes §39 have the mechanism. Here: `gb_turn_direction()`, on the worker, exchanges the two
+devices when the role turns and has the next open send the device's own settings to the panel, which still shows the
+other one's. No latency is reported in this role: what the host gets is silence, or its own sound at once, so there is
+nothing for it to compensate. Extra Latency is left out for the same reason. The panel's Delay row says what it is.
+
+## 80. A rate changed by something else (2027-01-02)
+
+captureBridge notes §44. The device is opened again: at the rate chosen here, or following the new one where none was.

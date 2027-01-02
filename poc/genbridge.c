@@ -351,7 +351,7 @@ int main(int argc, char ** argv) {
 
     // notes §4
     double minimumSetpoint = ((double)outFrames * bridge->workingRatio)
-                             + (double)inFrames + (2.0 * RESAMPLER_TAPS);
+                             + (double)inFrames + (0.0015 * inRate);      // for late callbacks
 
     if (setpoint < minimumSetpoint) {
         setpoint = minimumSetpoint;

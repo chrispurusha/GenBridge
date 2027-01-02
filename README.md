@@ -23,6 +23,7 @@ opens the device itself, and hands its audio to the track it is on.
 - **Two clocks, kept together.** No two devices run at exactly the same speed, so the buffer between them slowly fills or empties until it clicks. GenBridge measures the difference and resamples by
   a few parts per million, continuously, to cancel it.
 - **GenBridge**, an effect, captures a device into a track. Any device the system offers will do, whatever its make.
+- It also works the other way: last on the main track, it **plays the mix out** of a device of its own, at that device's rate and on its clock, whatever the DAW itself is set to.
 - **GenBridge Instrument** also sends MIDI out, so a hardware synth can be played from a clip and recorded back. It measures how late the synth answers, for the host to compensate.
 - **GenBridge Monitor**, an application, plays one device through another with no DAW.
 - It remembers the settings of each device.
@@ -47,6 +48,19 @@ On the Instrument, choose the synth's MIDI port and channel, and press **Measure
 - Use a sound with a fast attack that goes quiet quickly, with no reverb or delay. The same one every time makes the figures comparable.
 - Check that the **Test Note** sounds on it.
 - Each pair of audio device and MIDI port keeps its own figure.
+
+### Playing out of another device
+
+For a DAW set to one device, or one sample rate, and speakers on another:
+
+1. Put **GenBridge** last on the main track, and set its **Role** to *Play out of a device*.
+2. Choose the **Device**, and the **Output** pair. The DAW's own output goes silent, and the mix comes from that device.
+3. Set the level with **Trim**. In Ableton Live the main volume comes after the plug-in, so it no longer does anything.
+
+- The sound leaves about 15 ms later than the plug-in gets it, with small buffers; the **Delay** row shows the figure. Other tracks are not affected, as the whole mix is late together.
+- What does not pass through the main track, such as the metronome, previews and the cue output, still comes from the DAW's own device.
+- If the device is missing or unplugged, the mix goes to the DAW's own output again. An export gets the mix untouched.
+- Two of them, on two outputs of one device, are not locked together to the sample.
 
 ### Audio from the host
 
