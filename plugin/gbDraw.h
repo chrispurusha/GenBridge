@@ -37,9 +37,10 @@ extern "C" {
 // their look without the change being visible in all of them.
 
 // notes §1
-#define GB_CANVAS_W      (520.0)
+#define GB_PANEL_W       (520.0) // the controls
+#define GB_CANVAS_W      (666.0)          // and Trim and the meter beside them: notes §34
 #define GB_MENU_BAR_H    (20.0)   // the in-window menu bar, as the AllAlike plug-ins have
-#define GB_CANVAS_H      (612.0)
+#define GB_CANVAS_H      (572.0)
 
 // A click landed on a control that the HOST must be told about, because these are VST3 parameters
 // and changing one behind the host's back would leave its automation and its saved state wrong.
@@ -59,6 +60,7 @@ typedef enum {
     eGbEditSource,        // an audio device, or the host's own input - the External Instrument mode
     eGbEditRole,          // the effect: capture a device, or align a recording (params notes §6)
     eGbEditExtraLatency,
+    eGbEditPassOn,        // playing out: the host keeps the sound too (params notes §9)
     eGbEditRealign,       // a button, not a parameter
     eGbEditOutputUp,      // likewise, `normalized` being the place in the list (notes §32)
     eGbEditOutputDown,
@@ -112,6 +114,7 @@ typedef struct {
     bool           aligning;        // the effect is in the Align role
     bool           playing;         // ... or plays this track out of a device (params notes §8)
     bool           bypassed;
+    bool           passOn;          // playing out, and the host gets the sound as well
     bool           autoSet;         // this instance's Extra Latency was set by an aligning one
     tGbAlignStatus status;          // the Align role's findings
 } tGbDrawAlign;

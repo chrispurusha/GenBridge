@@ -121,8 +121,15 @@ wrapper handles by itself; the parameter is there too, and either one bypasses.
 ## 8. Play out (2027-01-02)
 
 THE EFFECT'S THIRD ROLE. Last on the host's main track, it plays the mix out of a device of its own, at that device's
-rate and on its clock, whatever device and rate the host itself is set to, and hands the host silence. What it could not
+rate and on its clock, whatever device and rate the host itself is set to, and hands the host the sound too, or silence (§9). What it could not
 play (no device, one unplugged, an export, the bypass) it hands on untouched.
 
 `GB_ROLE_PLAY` is 2 but sits halfway along the parameter: Align was 1.0 before there were three, and a saved project or
 automation still says so. `gb_role_of()` and `gb_role_normalized()` are the only places that know.
+
+## 9. `kParamPassOn` (2027-01-02)
+
+Playing out, the host was handed silence, so its main meter showed nothing. Now it keeps the sound as well, unless this is Off (the owner: on
+by default, with a switch). On GenBridge Clock nobody hears that; on real speakers it is heard twice, a little apart, which the tooltip and the
+guide say. What is passed on is the input untouched, before Trim. Its id is at the end of the enum and its registration index after the
+bypass, so nothing saved moves; hidden on the instrument. Saved as `passon=0` when Off, and absent when On.

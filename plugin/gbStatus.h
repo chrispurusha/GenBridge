@@ -94,6 +94,10 @@ typedef struct {
 
     _Atomic float  peakLeft;
     _Atomic float  peakRight;
+    _Atomic float  topLeft;                // the highest since the panel last took it, by setting it to 0
+    _Atomic float  topRight;
+    _Atomic float  meanLeft;               // mean square over about 0.3 s
+    _Atomic float  meanRight;
 
     // notes §5
     atomic_int     hostInputPresent;

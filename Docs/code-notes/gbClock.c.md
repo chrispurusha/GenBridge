@@ -21,3 +21,10 @@ is asked for on both, as the sound service stops and restarts each for it, and e
 
 Steering the clock onto a real card's (tried in the prototype: within 0.4 of a frame after about 10 s). The correction it saves is some tens of parts per million, which nobody hears, and it needs a helper
 running all the time.
+
+## 5. One stereo pair, or 8 channels
+
+A DAW lists and switches on a device's outputs as it likes, and nothing a driver says can untick them; so the clock has only one pair until the
+8-channel format is chosen in Audio MIDI Setup (the owner, 2027-01-02). The choice is the clock's, its return follows, as with the rate (§3), and
+each changes while the sound service has it stopped. It is kept in the sound service's own storage for drivers. The ring is always 8 wide: what a
+narrower clock does not play is silence there, so the two devices can differ for the moment between their turns.

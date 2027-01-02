@@ -344,3 +344,13 @@ The Rate menu lists only the rates the device has (`device_offers_rate()`), and 
 same rate as the host's the resampler still runs, as two separate clocks are never quite equal, so the row never says "not resampled" (the
 owner, 2027-01-02). Measured on the resampler itself at 30 ppm, a sine at 0.5: what is not the sine is 98 dB or more below it, at 48 to
 48 kHz and at 44.1 to 48 kHz alike; the level is flat to 19 kHz, and 0.65 dB down at 20 kHz when the host is at 44.1 kHz.
+
+## 34. The meter (2027-01-02)
+
+As Ableton Live's (the owner): upright, at the right, bright to the average and dim to the peak, a line for the highest of the last 1.5 s,
+and the highest since the last click above it. The audio thread keeps the highest level in `topLeft`/`topRight` and the panel takes it by
+setting it to 0, so no peak is missed between two frames at any block size; `peakLeft`, which falls by the block, is for the tools. Each
+status slot has its own, as every open panel draws from the same statics. The controls keep to `GB_PANEL_W`.
+
+Trim is upright beside it and as tall (the owner), farther from the meter than its two bars are from each other. `trimBar.h` is given the bottom
+as its start and a negative length, so the double click and the drag past the end are the same code as GenBridge Monitor's level bars.

@@ -119,7 +119,7 @@ static void gb_menu_action(int index) {
 
 // A menu wide enough for the longest name it holds would swallow the panel, so the cell width is
 // capped and long names are simply truncated by the renderer's own clipping. Two columns is what
-// fits GB_CANVAS_W at that width; beyond what two columns hold, the arrows remain the way through.
+// fits GB_PANEL_W at that width; beyond what two columns hold, the arrows remain the way through.
 static void gb_open_menu(tGbEdit which, int count, tRectangle anchor) {
     int columns = 1;
 
@@ -221,16 +221,8 @@ static double rows_bottom(void) {
     return row_y(row_count() - 1) + ROW_STEP;
 }
 
-static double trim_y(void) {
-    return rows_bottom() + 8.0;
-}
-
-static double level_y(void) {
-    return trim_y() + 30.0;
-}
-
 static double measure_y(void) {
-    return level_y() + 40.0;
+    return rows_bottom() + 8.0;
 }
 
 static double offset_y(void) {
@@ -282,7 +274,7 @@ static tRectangle row_prev(int row) {
 
 static tRectangle row_next(int row) {
     return (tRectangle){{
-                            GB_CANVAS_W - 30.0 - ARROW_W, row_y(row)
+                            GB_PANEL_W - 30.0 - ARROW_W, row_y(row)
                         }, {
                             ARROW_W, ROW_H - 6.0
                         }
@@ -291,7 +283,7 @@ static tRectangle row_next(int row) {
 
 static tRectangle row_value(int row) {
     double x     = row_is_menu(row) ? LABEL_W : (LABEL_W + ARROW_W + 6.0);
-    double right = row_is_menu(row) ? (GB_CANVAS_W - 30.0) : (GB_CANVAS_W - 36.0 - ARROW_W);
+    double right = row_is_menu(row) ? (GB_PANEL_W - 30.0) : (GB_PANEL_W - 36.0 - ARROW_W);
 
     return (tRectangle){{
                             x, row_y(row)
@@ -301,7 +293,6 @@ static tRectangle row_value(int row) {
     };
 }
 
-#define RIGHT_GUTTER    (74.0)     // room for the trim readout, which sits outside the track
 
 
 // notes §7
@@ -313,8 +304,18 @@ static tRectangle row_value(int row) {
 // notes §8
 #define OFFSET_GAP                  (10.0)
 
+#define PASS_ON_LABEL               "Pass on to host"
 #define MEASURE_LABEL               "Measure"
 #define BUTTON_H                    (18.0)
+
+static tRectangle pass_on_button(void) {
+    return (tRectangle){{
+                            450.0, extra_y() + 4.0
+                        }, {
+                            24.0, 12.0
+                        }
+    };
+}
 
 // draw_button() renders its label at the RECTANGLE'S OWN HEIGHT, not at some smaller text size, and
 // then draws the box a margin larger than what it was passed. Sizing the width from TEXT_H got both
@@ -433,15 +434,6 @@ static tRectangle realign_button(void) {
 
 static tRectangle realign_bounds(void) {
     return draw_button_bounds(realign_button());
-}
-
-static tRectangle trim_track(void) {
-    return (tRectangle){{
-                            LABEL_W, trim_y()
-                        }, {
-                            GB_CANVAS_W - LABEL_W - RIGHT_GUTTER, 14.0
-                        }
-    };
 }
 
 static bool hit(tRectangle r, double x, double y) {
@@ -708,7 +700,7 @@ static void tip(tRectangle area, const char * section, const char * name) {
 }
 
 static void tip_row(double y, double h, const char * name) {
-    tip((tRectangle){{20.0, y}, {GB_CANVAS_W - 50.0, h}}, "ROW", name);
+    tip((tRectangle){{20.0, y}, {GB_PANEL_W - 50.0, h}}, "ROW", name);
 }
 
 static void tip_arrows(tRectangle first, tRectangle last, const char * name) {
@@ -773,29 +765,194 @@ static void stat(double x, double y, const char * name, const char * value) {
     tip((tRectangle){{x, y - 2.0}, {wide ? 240.0 : 120.0, 15.0}}, "FIGURE", name);
 }
 
-static void meter(double x, double y, double w, float peak) {
-    tRectangle back  = {{x, y}, {w, 10.0}};
+// ---- the meter: notes §34 ----
+#define TRIM_X          (522.0)
+#define TRIM_BOX_W      (48.0)
+#define TRIM_W          (14.0)
+#define METER_X         (584.0)
+#define METER_TOP       (ROW_TOP + 26.0)
+#define METER_H         (GB_CANVAS_H - METER_TOP - 22.0)
+#define METER_BAR_W     (11.0)
+#define METER_LOW       (-60.0)
+#define METER_HIGH      (6.0)
+#define METER_FALL      (26.0)       // dB a second
+#define METER_HOLD      (1.5)        // seconds
 
-    set_rgb_colour((tRgb){0.14, 0.14, 0.16});
-    render_rectangle(mainArea, back);
+typedef struct {
+    double peak[2];                  // dB, falling
+    double held[2];
+    double heldAt[2];
+    double top;                      // since it was last clicked
+    double at;
+} tMeter;
 
-    double     level = (peak > 1.0f) ? 1.0 : (double)peak;
+static tMeter gMeter[GB_STATUS_SLOTS];      // every open panel draws from here, each for its own slot
+static bool   gMeterKnown[GB_STATUS_SLOTS];
 
-    if (level > 0.0) {
-        tRgb colour = (level > 0.98) ? (tRgb){
-            0.90, 0.25, 0.20
+static double decibels(double level) {
+    return (level > 1.0e-6) ? (20.0 * log10(level)) : -120.0;
+}
+
+static double meter_y(double db) {
+    db = (db < METER_LOW) ? METER_LOW : ((db > METER_HIGH) ? METER_HIGH : db);
+    return METER_TOP + (METER_H * ((METER_HIGH - db) / (METER_HIGH - METER_LOW)));
+}
+
+static tRectangle meter_readout(void) {
+    return (tRectangle){{
+                            METER_X, ROW_TOP
+                        }, {
+                            62.0, 18.0
+                        }
+    };
+}
+
+// What of the bar lies between two levels, in the colours of its three zones
+static void meter_bar(double x, double from, double to, double shade) {
+    static const struct {
+        double low;
+        double high;
+        tRgb   colour;
+    } kZone[3] = {{METER_LOW, -6.0, {0.30, 0.85, 0.42}}, {-6.0, 0.0, {0.95, 0.78, 0.25}}, {0.0, METER_HIGH, {0.95, 0.27, 0.22}}};
+
+    for (int z = 0; z < 3; z++) {
+        double low  = fmax(from, kZone[z].low);
+        double high = fmin(to, kZone[z].high);
+
+        if (high > low) {
+            set_rgb_colour((tRgb){kZone[z].colour.red * shade, kZone[z].colour.green * shade, kZone[z].colour.blue * shade});
+            render_rectangle(mainArea, (tRectangle){{x, meter_y(high)}, {METER_BAR_W, meter_y(low) - meter_y(high)}});
         }
-                      : (level > 0.7) ? (tRgb){
-            0.90, 0.72, 0.20
-        }
-                      : (tRgb){
-            0.35, 0.78, 0.42
-        };
-
-        set_rgb_colour(colour);
-        render_rectangle(mainArea, (tRectangle){{x, y}, {w * level, 10.0}});
     }
 }
+
+static void meter_follow(tMeter * m, tGbStatus * status) {
+    double now    = monotonic_seconds();
+    double passed = now - m->at;
+    double top[2] = {decibels(atomic_exchange(&status->topLeft, 0.0f)), decibels(atomic_exchange(&status->topRight, 0.0f))};
+    bool   stale  = passed > 0.5;    // not looked at meanwhile: what was kept is old
+
+    m->at = now;
+
+    for (int c = 0; c < 2; c++) {
+        double fallen = m->peak[c] - (METER_FALL * passed);
+
+        if (stale) {
+            top[c] = -120.0;
+            fallen = -120.0;
+        }
+        m->peak[c] = fmax(top[c], fmax(fallen, -120.0));
+
+        if (m->peak[c] >= m->held[c]) {
+            m->held[c]   = m->peak[c];
+            m->heldAt[c] = now;
+        } else if ((now - m->heldAt[c]) > METER_HOLD) {
+            m->held[c] = fmax(m->peak[c], m->held[c] - (METER_FALL * passed));
+        }
+        m->top = fmax(m->top, top[c]);
+    }
+}
+
+// Upright, beside the meter and as tall
+static tRectangle trim_track(void) {
+    return (tRectangle){{
+                            TRIM_X + ((TRIM_BOX_W - TRIM_W) / 2.0), METER_TOP
+                        }, {
+                            TRIM_W, METER_H
+                        }
+    };
+}
+
+static void column_caption(double x, double w, const char * text) {
+    set_rgb_colour((tRgb)GB_CAPTION_GREY);
+    render_text(mainArea, (tRectangle){{x + ((w - get_text_width(text, 11.0, eCache)) / 2.0), ROW_TOP - 15.0}, {0.0, 11.0}}, text);
+}
+
+static void draw_trim(void) {
+    tRectangle track = trim_track();
+    double     at    = track.coord.y + (track.size.h * (1.0 - gTrim));
+    double     zero  = track.coord.y + (track.size.h * (1.0 - trim_unity()));
+    char       text[32];
+
+    column_caption(TRIM_X, TRIM_BOX_W, "Trim");
+    set_rgb_colour((tRgb){0.16, 0.16, 0.18});
+    render_rectangle(mainArea, (tRectangle){{TRIM_X, ROW_TOP}, {TRIM_BOX_W, 18.0}});
+    render_rectangle(mainArea, track);
+    set_rgb_colour((tRgb){0.35, 0.62, 0.85});
+    render_rectangle(mainArea, (tRectangle){{track.coord.x, at}, {track.size.w, (track.coord.y + track.size.h) - at}});
+
+    set_rgb_colour((tRgb){0.55, 0.55, 0.58});                         // 0 dB, both sides
+    render_rectangle(mainArea, (tRectangle){{track.coord.x - 7.0, zero}, {5.0, 1.0}});
+    render_rectangle(mainArea, (tRectangle){{track.coord.x + track.size.w + 2.0, zero}, {5.0, 1.0}});
+    set_rgb_colour((tRgb){0.92, 0.92, 0.94});
+    render_rectangle(mainArea, (tRectangle){{track.coord.x - 3.0, at - 1.5}, {track.size.w + 6.0, 3.0}});
+
+    trim_text(gTrim, text, sizeof(text));
+    render_text(mainArea, (tRectangle){{TRIM_X + ((TRIM_BOX_W - get_text_width(text, 11.0, eNoCache)) / 2.0), ROW_TOP + 4.0}, {0.0, 11.0}}, text);
+    tip((tRectangle){{TRIM_X, ROW_TOP}, {TRIM_BOX_W, (METER_TOP + METER_H) - ROW_TOP}}, "ROW", "Trim");
+}
+
+static void draw_meter(tGbStatus * status) {
+    static const int kMark[] = {6, 0, -6, -12, -18, -24, -30, -36, -42, -48, -54, -60};
+    bool             live    = (status != NULL) && (gStatusSlot >= 0) && (gStatusSlot < GB_STATUS_SLOTS);
+    tMeter           none    = {{-120.0, -120.0}, {-120.0, -120.0}, {0.0, 0.0}, -120.0, 0.0};
+    tMeter *         m       = live ? &gMeter[gStatusSlot] : &none;
+    char             text[16];
+
+    if (live && !gMeterKnown[gStatusSlot]) {
+        *m                       = none;
+        gMeterKnown[gStatusSlot] = true;
+    }
+
+    if (live) {
+        meter_follow(m, status);
+    }
+
+    for (int c = 0; c < 2; c++) {
+        double x    = METER_X + ((METER_BAR_W + 2.0) * (double)c);
+        double mean = live ? decibels(sqrt((double)atomic_load((c == 0) ? &status->meanLeft : &status->meanRight))) : -120.0;
+
+        set_rgb_colour((tRgb){0.16, 0.16, 0.18});
+        render_rectangle(mainArea, (tRectangle){{x, METER_TOP}, {METER_BAR_W, METER_H}});
+
+        mean = fmin(mean, m->peak[c]);                 // the mean stops where the audio stopped; the peak falls
+        meter_bar(x, mean, m->peak[c], 0.55);
+        meter_bar(x, METER_LOW, mean, 1.0);
+
+        if (m->held[c] > METER_LOW) {
+            set_rgb_colour((m->held[c] > 0.0) ? (tRgb){1.0, 0.35, 0.30} : (tRgb){0.88, 0.88, 0.90});
+            render_rectangle(mainArea, (tRectangle){{x, meter_y(m->held[c])}, {METER_BAR_W, 1.5}});
+        }
+    }
+
+    for (unsigned i = 0; i < (sizeof(kMark) / sizeof(kMark[0])); i++) {
+        double x = METER_X + (2.0 * METER_BAR_W) + 5.0;
+
+        set_rgb_colour((tRgb){0.55, 0.55, 0.58});
+        render_rectangle(mainArea, (tRectangle){{x, meter_y(kMark[i])}, {5.0, 1.0}});
+        snprintf(text, sizeof(text), "%d", abs(kMark[i]));
+        set_rgb_colour((kMark[i] == 0) ? (tRgb){0.92, 0.92, 0.94} : (tRgb)GB_CAPTION_GREY);
+        render_text(mainArea, (tRectangle){{x + 9.0, meter_y(kMark[i]) - 4.5}, {0.0, 9.0}}, text);
+    }
+
+    column_caption(METER_X, 62.0, "Level");
+
+    tRectangle box = meter_readout();
+
+    set_rgb_colour((m->top > 0.0) ? (tRgb){0.75, 0.20, 0.17} : (tRgb){0.16, 0.16, 0.18});
+    render_rectangle(mainArea, box);
+
+    if (m->top > -100.0) {
+        snprintf(text, sizeof(text), "%+.1f", m->top);
+    } else {
+        snprintf(text, sizeof(text), "%s", "-inf");
+    }
+    set_rgb_colour((tRgb){0.92, 0.92, 0.94});
+    render_text(mainArea, (tRectangle){{box.coord.x + ((box.size.w - get_text_width(text, 11.0, eNoCache)) / 2.0), box.coord.y + 4.0}, {0.0, 11.0}}, text);
+    tip(box, "ROW", "Peak");
+    tip((tRectangle){{METER_X, METER_TOP}, {62.0, METER_H}}, "ROW", "Level");
+}
+
 
 // gbAlign notes §1 - what the Align role found, in words
 static void align_text(char * line1, unsigned long len1, char * line2, unsigned long len2, tRgb * colour) {
@@ -905,7 +1062,12 @@ static void draw_effect_latency_row(char * buffer, unsigned long len) {
             snprintf(buffer, len, "%s", "-");
         }
         render_text(mainArea, (tRectangle){{LABEL_W, extra_y() + 5.0}, {0.0, 11.0}}, buffer);
-        tip_row(extra_y(), 20.0, "Delay");
+        tip((tRectangle){{20.0, extra_y()}, {260.0, 20.0}}, "ROW", "Delay");
+
+        set_rgb_colour((tRgb)GB_CAPTION_GREY);
+        render_text(mainArea, (tRectangle){{340.0, extra_y() + 5.0}, {0.0, 11.0}}, PASS_ON_LABEL);
+        draw_button(mainArea, pass_on_button(), gAlign.passOn ? "On" : "Off", gAlign.passOn ? (tRgb){0.30, 0.42, 0.55} : (tRgb){0.30, 0.30, 0.33});
+        tip((tRectangle){{340.0, extra_y()}, {150.0, 20.0}}, "ROW", PASS_ON_LABEL);
         return;
     }
     static const char *const kArrow[4] = {"<<", "<", ">", ">>"};
@@ -1434,28 +1596,10 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
     if (!gInstrument) {
         draw_effect_latency_row(buffer, sizeof(buffer));
     }
-    label(20.0, trim_y() + 2.0, "Trim");
-
-    tRectangle track = trim_track();
-
-    set_rgb_colour((tRgb){0.16, 0.16, 0.18});
-    render_rectangle(mainArea, track);
-
-    set_rgb_colour((tRgb){0.35, 0.62, 0.85});
-    render_rectangle(mainArea, (tRectangle){track.coord, {track.size.w * gTrim, track.size.h}});
-
-    trim_text(gTrim, buffer, sizeof(buffer));
-    set_rgb_colour((tRgb){0.72, 0.72, 0.74});
-    render_text(mainArea, (tRectangle){{track.coord.x + track.size.w + 6.0, trim_y() + 2.0}, {0.0, 11.0}}, buffer);
-    tip_row(trim_y(), 16.0, "Trim");
+    draw_trim();
 
     // ---- meters ----
-    label(20.0, level_y() + 2.0, "Level");
-    meter(LABEL_W, level_y(), GB_CANVAS_W - LABEL_W - RIGHT_GUTTER,
-          (status != NULL) ? atomic_load(&status->peakLeft) : 0.0f);
-    meter(LABEL_W, level_y() + 14.0, GB_CANVAS_W - LABEL_W - RIGHT_GUTTER,
-          (status != NULL) ? atomic_load(&status->peakRight) : 0.0f);
-    tip_row(level_y(), 24.0, "Level");
+    draw_meter(status);
 
     // An aligning instance runs no bridge, so its figures would describe nothing
     if (!gInstrument && gAlign.aligning) {
@@ -1967,6 +2111,12 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
         }
     }
 
+    if (gAlign.playing && hit((tRectangle){{340.0, extra_y()}, {150.0, 20.0}}, x, y)) {
+        request->which      = eGbEditPassOn;
+        request->normalized = gAlign.passOn ? 0.0 : 1.0;
+        return true;
+    }
+
     if (gAlign.playing && outputs_click(x, y, request)) {
         return true;
     }
@@ -1996,20 +2146,25 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
             return true;
         }
     }
+    if (hit(meter_readout(), x, y) && (gStatusSlot >= 0) && (gStatusSlot < GB_STATUS_SLOTS)) {
+        gMeter[gStatusSlot].top = -120.0;
+        return false;
+    }
     tRectangle track = trim_track();
 
-    if (hit(track, x, y)) {
+    if (hit((tRectangle){{track.coord.x - 6.0, track.coord.y - 2.0}, {track.size.w + 12.0, track.size.h + 4.0}}, x, y)) {
         request->which      = eGbEditTrim;
-        request->normalized = trim_bar_press(&gTrimBar, 1, track.coord.x, track.size.w, x, monotonic_seconds());
+        request->normalized = trim_bar_press(&gTrimBar, 1, track.coord.y + track.size.h, -track.size.h, y, monotonic_seconds());   // from the bottom up
         return true;
     }
     return false;
 }
 
 bool gb_draw_drag(double x, double y, tGbEditRequest * request) {
+    (void)x;             // everything that is dragged moves up and down
     gOutputDrag.y       = y;
     request->which      = eGbEditTrim;
-    request->normalized = trim_bar_at(&gTrimBar, x);
+    request->normalized = trim_bar_at(&gTrimBar, y);
     return gTrimBar.held && !gOutputDrag.held;
 }
 

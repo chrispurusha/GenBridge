@@ -32,6 +32,8 @@
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "vst3HostParts.h"
+#include "gbDraw.h"                                  // the canvas --click and --drag are in
+#include "gbStatus.h"
 
 #include <atomic>
 #include <mach/mach_time.h>
@@ -46,6 +48,8 @@ DEF_CLASS_IID(IPlugFrame)
 static std::atomic<bool> gRunning;
 
 static double gHostRate = 48000.0;
+static double gShown[2] = { -999.0, -999.0 };
+static tGbStatus * (*gStatusFn)(int) = nullptr;
 
 static void run_audio(Vst::IAudioProcessor * processor) {
     mach_timebase_info_data_t base;
@@ -80,6 +84,19 @@ static void run_audio(Vst::IAudioProcessor * processor) {
         data.symbolicSampleSize = Vst::kSample32;
         data.processMode        = Vst::kRealtime;
         processor->process(data);
+
+        if (gShown[0] > -200.0) {                    // --level: the meter's figures alone, nothing louder is played
+            for (int i = 0; (gStatusFn != nullptr) && (i < GB_STATUS_SLOTS); i++) {
+                tGbStatus * status = gStatusFn(i);
+
+                if ((status != nullptr) && atomic_load(&status->active)) {
+                    atomic_store(&status->topLeft, (float)pow(10.0, gShown[0] / 20.0));
+                    atomic_store(&status->topRight, (float)pow(10.0, gShown[1] / 20.0));
+                    atomic_store(&status->meanLeft, (float)pow(10.0, (gShown[0] - 9.0) / 10.0));
+                    atomic_store(&status->meanRight, (float)pow(10.0, (gShown[1] - 9.0) / 10.0));
+                }
+            }
+        }
         mach_wait_until(began + (uint64_t)((double)(block + 1) * step));
     }
 }
@@ -150,6 +167,7 @@ static void usage(void) {
             "  --state FILE  load FILE as the saved state and run the plug-in in real time, so its figures live\n"
             "  --gap S       seconds between two --click, 0.5 if not given; 0.2 makes a double-click\n"
             "  --drag X,Y,X2,Y2   press at the first point, drag to the second and let go; --hold never lets go\n"
+            "  --level L,R   show these dB on the meter, with --state; nothing louder is played\n"
             "  --rate HZ     what the host runs at with --state, 48000 if not given\n"
             "  --click X,Y   send a mouse-down to the plug-in's view at canvas point X,Y before the\n"
             "                shot, so a drop-down or other click-driven state can be captured\n"
@@ -205,6 +223,8 @@ int main(int argc, const char ** argv) {
             seconds = (seconds <= 0.0) ? 3.0 : seconds;
         } else if ((strcmp(argv[i], "--rate") == 0) && ((i + 1) < argc)) {
             gHostRate = atof(argv[++i]);
+        } else if ((strcmp(argv[i], "--level") == 0) && ((i + 1) < argc)) {
+            sscanf(argv[++i], "%lf,%lf", &gShown[0], &gShown[1]);
         } else if (strcmp(argv[i], "--hold") == 0) {
             hold = true;
         } else if ((strcmp(argv[i], "--gap") == 0) && ((i + 1) < argc)) {
@@ -232,6 +252,7 @@ int main(int argc, const char ** argv) {
         }
         // macOS bundles are expected to export bundleEntry/bundleExit; call them if present.
         typedef bool (*BundleEntryFn)(CFBundleRef);
+        gStatusFn = (tGbStatus * (*)(int))dlsym(handle, "gb_status");
         BundleEntryFn entry = (BundleEntryFn)dlsym(handle, "bundleEntry");
 
         if (entry != nullptr) {
@@ -428,7 +449,7 @@ int main(int argc, const char ** argv) {
                 // The plug-in's view flips y itself (its canvas origin is top left), so the point
                 // handed over here is in AppKit's bottom-left space - the same space a real event
                 // would arrive in.
-                double  scale = [target bounds].size.width / 520.0;
+                double  scale = [target bounds].size.width / GB_CANVAS_W;
                 NSPoint local = NSMakePoint(cx * scale,
                                             [target bounds].size.height - (cy * scale));
                 NSEvent * down =
@@ -452,7 +473,7 @@ int main(int argc, const char ** argv) {
 
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 NSView * target = [[container subviews] firstObject];
-                double   scale  = [target bounds].size.width / 520.0;
+                double   scale  = [target bounds].size.width / GB_CANVAS_W;
 
                 for (int step = 0; step <= (hold ? 9 : 10); step++) {
                     double      along = (step > 8) ? 1.0 : ((double)step / 8.0);

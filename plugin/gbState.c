@@ -209,6 +209,7 @@ bool gb_parse_state(tGbBridge * self, const char * blob, size_t length) {
     atomic_store(&self->offsetMs, 0.0);
     atomic_store(&self->extraLatencyMs, 0.0);
     atomic_store(&self->role, GB_ROLE_CAPTURE);
+    atomic_store(&self->passOn, true);
     atomic_store(&self->captureSource, GB_SOURCE_DEVICE);
     self->offsetUid[0]       = '\0';
     self->offsetDest[0]      = '\0';
@@ -250,6 +251,8 @@ bool gb_parse_state(tGbBridge * self, const char * blob, size_t length) {
             double ms = atof(scratch);
 
             atomic_store(&self->extraLatencyMs, (ms < 0.0) ? 0.0 : ((ms > GB_EXTRA_LATENCY_MAX_MS) ? GB_EXTRA_LATENCY_MAX_MS : ms));
+        } else if (line_key(&line, "passon=", &value, &valueLen)) {
+            atomic_store(&self->passOn, (valueLen < 1) || (value[0] != '0'));
         } else if (line_key(&line, "role=", &value, &valueLen)) {
             copy_field(scratch, sizeof(scratch), value, valueLen);
             atomic_store(&self->role, role_named(scratch));
@@ -530,6 +533,10 @@ const char * gb_bridge_state(tGbBridge * self, size_t * length) {
         text_add(self, "role=play\n");
     }
 
+    if (!atomic_load(&self->passOn)) {
+        text_add(self, "passon=0\n");        // params notes §9; absent means on
+    }
+
     // notes §14
     if (self->audio.observedMaxFrames > 0) {
         text_add(self, "callback=%u\n", self->audio.observedMaxFrames);
@@ -629,6 +636,7 @@ void gb_state_parse_active(const char * blob, size_t length, tGbActive * out) {
         return;
     }
     memset(out, 0, sizeof(*out));
+    out->passOn = true;
     out->testNote  = GB_MEASURE_NOTE;
     out->frames    = GB_DEFAULT_FRAMES;
     out->rate      = GB_DEFAULT_RATE;
@@ -684,6 +692,8 @@ void gb_state_parse_active(const char * blob, size_t length, tGbActive * out) {
         } else if (line_key(&line, "source=", &value, &valueLen)) {
             copy_field(scratch, sizeof(scratch), value, valueLen);
             out->hostInput = (strcmp(scratch, "host") == 0);
+        } else if (line_key(&line, "passon=", &value, &valueLen)) {
+            out->passOn = (valueLen < 1) || (value[0] != '0');
         } else if (line_key(&line, "role=", &value, &valueLen)) {
             copy_field(scratch, sizeof(scratch), value, valueLen);
             out->role = role_named(scratch);

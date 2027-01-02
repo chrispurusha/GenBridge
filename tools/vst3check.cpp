@@ -367,6 +367,9 @@ static void watch_sample(void) {
     fflush(stdout);
 }
 
+static int    gLateTimes = 0;       // blocks this program itself was late with, and by how much: what it lost, the ring lost
+static double gLateMs    = 0.0;
+
 static void pace_to_deadline(uint64_t stepHostTime) {
     uint64_t now = mach_absolute_time();
 
@@ -374,6 +377,10 @@ static void pace_to_deadline(uint64_t stepHostTime) {
     // between measurement runs, a device open. Catching up by running flat out would starve the
     // ring, which is the very thing being measured, so the schedule restarts from here.
     if ((gDeadline == 0) || (now > (gDeadline + stepHostTime))) {
+        if (gDeadline != 0) {
+            gLateTimes++;
+            gLateMs += (double)AudioConvertHostTimeToNanos(now - gDeadline) * 1.0e-6;
+        }
         gDeadline = now;
     }
 
@@ -1364,9 +1371,47 @@ static void play_out_test(IPluginFactory * factory, const TUID processorCid, IEd
 
     check("the device is open and named on the panel", status != nullptr);
 
-    int handed = run_play(proc, 3000, kRealtime, true, nullptr, &most);
+    int handed = 0, under = 1, resync = 1;
 
-    check("the host gets silence, and no block back", (handed == 0) && (most == 0.0f));
+    // A busy Mac wakes this program later than the ring holds, which is no fault of the plug-in's: then it is done again
+    for (int go = 0; go < 4; go++) {
+        int before[2] = { (status != nullptr) ? atomic_load(&status->underruns) : 0, (status != nullptr) ? atomic_load(&status->resyncs) : 0 };
+
+        gLateTimes = 0;
+        gLateMs    = 0.0;
+        handed     = run_play(proc, 3000, kRealtime, true, nullptr, &most);
+        under      = (status != nullptr) ? (atomic_load(&status->underruns) - before[0]) : 1;
+        resync     = (status != nullptr) ? (atomic_load(&status->resyncs) - before[1]) : 1;
+
+        if (((under == 0) && (resync == 0)) || (gLateTimes == 0)) {
+            break;
+        }
+        printf("    this program was late %d times, %.0f ms in all: under %d, resync %d; again\n", gLateTimes, gLateMs, under, resync);
+    }
+
+    check("the host keeps the sound as well, untouched", handed == 3000);
+    check("it ran without a gap", (under == 0) && (resync == 0));
+
+    ParamID    passId = 0;
+    ParamValue off    = 1.0, on = 0.0;
+
+    check("Pass On to Host is a parameter", param_value_for(ctrl, "Pass On to Host", "Off", true, &passId, &off) && param_value_for(ctrl, "Pass On to Host", "On", true, &passId, &on));
+    {
+        MemStream before;
+
+        comp->getState(&before);
+        check("On is not written, as in a project from before it", before.buf.find("passon=") == std::string::npos);
+    }
+    (void)run_play(proc, 400, kRealtime, true, nullptr, &most);      // the lookups above were a pause: settle first
+    {
+        OneChange silence(passId, off);
+        int       under  = (status != nullptr) ? atomic_load(&status->underruns) : -1;
+        int       resync = (status != nullptr) ? atomic_load(&status->resyncs) : -1;
+
+        handed = run_play(proc, 750, kRealtime, true, &silence, &most);
+        check("switching it makes no gap at the device", (status != nullptr) && (atomic_load(&status->underruns) == under) && (atomic_load(&status->resyncs) == resync));
+    }
+    check("switched Off the host gets silence, and no block back", (handed == 0) && (most == 0.0f));
     check("it reports no latency to the host", proc->getLatencySamples() == 0);
 
     if (status != nullptr) {
@@ -1376,12 +1421,20 @@ static void play_out_test(IPluginFactory * factory, const TUID processorCid, IEd
                (atomic_load(&status->ringSamples) + atomic_load(&status->deviceSamples) + atomic_load(&status->filterSamples)) / 48.0,
                atomic_load(&status->fillFrames), atomic_load(&status->setpointFrames), atomic_load(&status->driftPpm),
                atomic_load(&status->underruns), atomic_load(&status->resyncs));
-        check("it ran without a gap", (atomic_load(&status->underruns) == 0) && (atomic_load(&status->resyncs) == 0));
         check("the meter is after the trim (0.5)", fabsf(atomic_load(&status->peakLeft) - 0.5e-5f) < 0.5e-6f);
     }
     MemStream back;
 
     comp->getState(&back);
+    check("Off is saved", back.buf.find("passon=0\n") != std::string::npos);
+    {
+        IEditController * fresh = ctrl;
+        MemStream         copy;
+
+        copy.buf = back.buf;
+        fresh->setComponentState(&copy);
+        check("and the panel reads it back", fresh->getParamNormalized(passId) < 0.5);
+    }
     check("saved as playing out, with both devices and both sets of channels",
           (back.buf.find("role=play\n") != std::string::npos) && (back.buf.find("active=" + uid + "\n") != std::string::npos)
           && (back.buf.find("other=capture-uid, with comma\n") != std::string::npos)

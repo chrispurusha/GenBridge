@@ -24,6 +24,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "gbClock.h"
@@ -36,6 +37,9 @@
 #define RING                 (65536u)   // a power of two
 #define PERIOD               (16384u)
 #define RATES                (4)
+#define WIDTHS               (2)
+#define CHANGES              (RATES * WIDTHS)
+#define WIDTH_KEY            CFSTR("channels")
 
 enum {
     eClock = 2,         // the one a DAW plays to
@@ -44,12 +48,14 @@ enum {
     eReturnIn
 };
 
-static const double             kRates[RATES] = {44100.0, 48000.0, 88200.0, 96000.0};
+static const double             kRates[RATES]   = {44100.0, 48000.0, 88200.0, 96000.0};
+static const UInt32             kWidths[WIDTHS] = {GB_CLOCK_USUAL, CHANNELS};
 
 static AudioServerPlugInHostRef gHost;
 static pthread_mutex_t          gLock         = PTHREAD_MUTEX_INITIALIZER;
 static double                   gRate         = 48000.0;            // what the clock runs at
 static double                   gShown[2]     = {48000.0, 48000.0}; // what each device says: notes §3
+static _Atomic UInt32           gWide[2]      = {GB_CLOCK_USUAL, GB_CLOCK_USUAL}; // channels of each, changed while it is stopped: notes §5
 static UInt32                   gRunning[2];
 static double                   gAnchor;                            // host time of gAnchorFrame
 static UInt64                   gAnchorFrame;
@@ -65,7 +71,7 @@ typedef union {
     CFTypeRef                    cf;
     AudioValueRange              range[RATES];
     AudioStreamBasicDescription  format;
-    AudioStreamRangedDescription ranged[RATES];
+    AudioStreamRangedDescription ranged[CHANGES];
     struct {
         UInt32                  tag;
         UInt32                  flags;
@@ -86,11 +92,11 @@ static int device_index(AudioObjectID object) {
     return ((object == eReturn) || (object == eReturnIn)) ? 1 : 0;
 }
 
-static AudioStreamBasicDescription format_at(double rate) {
+static AudioStreamBasicDescription format_at(double rate, UInt32 channels) {
     return (AudioStreamBasicDescription){
         .mSampleRate       = rate, .mFormatID = kAudioFormatLinearPCM, .mFormatFlags = kAudioFormatFlagsNativeFloatPacked,
-        .mBytesPerPacket   = sizeof(float) * CHANNELS, .mFramesPerPacket = 1, .mBytesPerFrame = sizeof(float) * CHANNELS,
-        .mChannelsPerFrame = CHANNELS, .mBitsPerChannel = 32
+        .mBytesPerPacket   = (UInt32)sizeof(float) * channels, .mFramesPerPacket = 1, .mBytesPerFrame = (UInt32)sizeof(float) * channels,
+        .mChannelsPerFrame = channels, .mBitsPerChannel = 32
     };
 }
 
@@ -204,13 +210,13 @@ static bool device_value(AudioObjectID object, const AudioObjectPropertyAddress 
 
         case kAudioDevicePropertyPreferredChannelLayout:
             memset(&value->layout, 0, sizeof(value->layout));
-            value->layout.count = CHANNELS;
+            value->layout.count = gWide[device_index(object)];
 
-            for (UInt32 c = 0; c < CHANNELS; c++) {
+            for (UInt32 c = 0; c < value->layout.count; c++) {
                 value->layout.channel[c].mChannelLabel = kAudioChannelLabel_Discrete_0 + c;
             }
 
-            *size               = sizeof(value->layout);
+            *size               = (UInt32)(offsetof(tValue, layout.channel) + (sizeof(AudioChannelDescription) * value->layout.count));
             return true;
 
         case kAudioDevicePropertyNominalSampleRate:
@@ -268,19 +274,19 @@ static bool stream_value(AudioObjectID object, AudioObjectPropertySelector selec
 
         case kAudioStreamPropertyVirtualFormat:
         case kAudioStreamPropertyPhysicalFormat:
-            value->format = format_at(gShown[device_index(object)]);
+            value->format = format_at(gShown[device_index(object)], gWide[device_index(object)]);
             *size         = sizeof(value->format);
             return true;
 
         case kAudioStreamPropertyAvailableVirtualFormats:
         case kAudioStreamPropertyAvailablePhysicalFormats:
         {
-            int count = listens ? 1 : RATES;
+            int count = listens ? 1 : CHANGES;
 
             for (int i = 0; i < count; i++) {
-                double rate = listens ? gShown[1] : kRates[i];
+                double rate = listens ? gShown[1] : kRates[i % RATES];
 
-                value->ranged[i].mFormat          = format_at(rate);
+                value->ranged[i].mFormat          = format_at(rate, listens ? gWide[1] : kWidths[i / RATES]);
                 value->ranged[i].mSampleRateRange = (AudioValueRange){
                     rate, rate
                 };
@@ -350,6 +356,17 @@ static OSStatus initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInH
     mach_timebase_info(&base);
     gTicksPerSecond = (1.0e9 * (double)base.denom) / (double)base.numer;
     gHost           = host;
+
+    CFPropertyListRef         kept     = NULL;      // notes §5
+    SInt32                    channels = 0;
+
+    if ((host->CopyFromStorage(host, WIDTH_KEY, &kept) == noErr) && (kept != NULL)) {
+        if ((CFGetTypeID(kept) == CFNumberGetTypeID()) && CFNumberGetValue(kept, kCFNumberSInt32Type, &channels) && (channels == CHANNELS)) {
+            gWide[0] = CHANNELS;
+            gWide[1] = CHANNELS;
+        }
+        CFRelease(kept);
+    }
     return noErr;
 }
 
@@ -373,27 +390,45 @@ static OSStatus client_changed(AudioServerPlugInDriverRef driver, AudioObjectID 
     return is_device(object) ? noErr : kAudioHardwareBadObjectError;
 }
 
+static void keep_width(UInt32 channels) {
+    SInt32      number = (SInt32)channels;
+    CFNumberRef value  = CFNumberCreate(NULL, kCFNumberSInt32Type, &number);
+
+    gHost->WriteToStorage(gHost, WIDTH_KEY, value);
+    CFRelease(value);
+}
+
 // notes §3 - the host has stopped this device for it. The first of the two moves the clock
 static OSStatus perform_change(AudioServerPlugInDriverRef driver, AudioObjectID object, UInt64 action, void * info) {
     (void)driver;
     (void)info;
 
-    if (!is_device(object) || (action >= RATES)) {
+    if (!is_device(object) || (action >= CHANGES)) {
         return kAudioHardwareBadObjectError;
     }
+    const double rate     = kRates[action % RATES];
+    const UInt32 channels = kWidths[action / RATES];
+
     pthread_mutex_lock(&gLock);
 
-    if (gRate != kRates[action]) {
+    if (gRate != rate) {
         double now = (double)mach_absolute_time();
 
         bring_anchor_up(now);
         gAnchorFrame += PERIOD;         // on a fresh period from now, past anything written
         gAnchor       = now;
-        gRate         = kRates[action];
+        gRate         = rate;
         gSeed++;
     }
-    gShown[device_index(object)] = kRates[action];
+    bool widened = gWide[device_index(object)] != channels;
+
+    gShown[device_index(object)] = rate;
+    gWide[device_index(object)]  = channels;
     pthread_mutex_unlock(&gLock);
+
+    if (widened && (object == eClock)) {
+        keep_width(channels);
+    }
 
     return noErr;
 }
@@ -467,8 +502,9 @@ static OSStatus set_property(AudioServerPlugInDriverRef driver, AudioObjectID ob
                              UInt32 qualifierSize, const void * qualifier, UInt32 size, const void * in) {
     (void)qualifierSize;
     (void)qualifier;
-    double rate    = 0.0;
-    double current = 0.0;
+    double rate     = 0.0;
+    double current  = 0.0;
+    UInt32 channels = gWide[0];
 
     if (!has_property(driver, object, client, address)) {
         return kAudioHardwareUnknownPropertyError;
@@ -486,23 +522,24 @@ static OSStatus set_property(AudioServerPlugInDriverRef driver, AudioObjectID ob
         rate = *(const Float64 *)in;
     } else {
         AudioStreamBasicDescription wanted = *(const AudioStreamBasicDescription *)in;
-        AudioStreamBasicDescription ours   = format_at(wanted.mSampleRate);
+        AudioStreamBasicDescription ours   = format_at(wanted.mSampleRate, wanted.mChannelsPerFrame);
 
-        if ((wanted.mFormatID != ours.mFormatID) || (wanted.mChannelsPerFrame != ours.mChannelsPerFrame) || (wanted.mBitsPerChannel != ours.mBitsPerChannel)) {
+        if ((wanted.mFormatID != ours.mFormatID) || (wanted.mBytesPerFrame != ours.mBytesPerFrame) || (wanted.mBitsPerChannel != ours.mBitsPerChannel)) {
             return kAudioDeviceUnsupportedFormatError;
         }
-        rate = wanted.mSampleRate;
+        rate     = wanted.mSampleRate;
+        channels = wanted.mChannelsPerFrame;
     }
     pthread_mutex_lock(&gLock);
     current = gShown[0];
     pthread_mutex_unlock(&gLock);
 
-    if (rate == current) {
+    if ((rate == current) && (channels == gWide[0])) {
         return noErr;
     }
 
-    for (UInt64 i = 0; i < RATES; i++) {
-        if (kRates[i] == rate) {
+    for (UInt64 i = 0; i < CHANGES; i++) {
+        if ((kRates[i % RATES] == rate) && (kWidths[i / RATES] == channels)) {
             OSStatus status = gHost->RequestDeviceConfigurationChange(gHost, eClock, i, NULL);
 
             return (status != noErr) ? status : gHost->RequestDeviceConfigurationChange(gHost, eReturn, i, NULL);
@@ -595,7 +632,9 @@ static OSStatus do_operation(AudioServerPlugInDriverRef driver, AudioObjectID ob
     (void)stream;
     (void)client;
     (void)second;
-    float(*samples)[CHANNELS] = main;
+    float *      samples = main;
+    const UInt32 width   = gWide[device_index(object)];
+    const size_t bytes   = sizeof(float) * width;
 
     if (operation == kAudioServerPlugInIOOperationWriteMix) {
         UInt64 at = (UInt64)cycle->mOutputTime.mSampleTime;
@@ -605,7 +644,8 @@ static OSStatus do_operation(AudioServerPlugInDriverRef driver, AudioObjectID ob
 
             atomic_store_explicit(&gStamp[place], 0, memory_order_relaxed);
             atomic_thread_fence(memory_order_release);
-            memcpy(gRing[place], samples[i], sizeof(gRing[place]));
+            memcpy(gRing[place], &samples[i * width], bytes);
+            memset(&gRing[place][width], 0, sizeof(gRing[place]) - bytes);
             atomic_store_explicit(&gStamp[place], at + i + 1, memory_order_release);
         }
     } else if (operation == kAudioServerPlugInIOOperationReadInput) {
@@ -615,9 +655,9 @@ static OSStatus do_operation(AudioServerPlugInDriverRef driver, AudioObjectID ob
             UInt32 place = (UInt32)((at + i) & (RING - 1u));
 
             if (atomic_load_explicit(&gStamp[place], memory_order_acquire) == (at + i + 1)) {
-                memcpy(samples[i], gRing[place], sizeof(samples[i]));
+                memcpy(&samples[i * width], gRing[place], bytes);
             } else {
-                memset(samples[i], 0, sizeof(samples[i]));
+                memset(&samples[i * width], 0, bytes);
             }
         }
     }

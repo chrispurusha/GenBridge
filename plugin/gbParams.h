@@ -51,6 +51,7 @@ enum {
     kParamExtraLatency,  // BOTH variants, registered at GB_EXTRA_LATENCY_INDEX - notes §5
     kParamRole,          // capture a device, or align a recording - notes §6
     kParamBypass,        // BOTH variants, the host's bypass button, registered last - notes §7
+    kParamPassOn,        // BOTH variants, shown on the effect: playing out, the host keeps the sound too - notes §9
     kParamCount
 };
 
@@ -67,9 +68,10 @@ enum {
 #define GB_ROLE_ALIGN                (1)
 #define GB_ROLE_PLAY                 (2)     // notes §8 - halfway along the parameter, so a saved Align stays at the top
 
-// notes §7 - the last registration index of each variant
-#define GB_BYPASS_INDEX(instrument)    ((instrument) ? ((int32_t)kParamCount - 1) \
-                                                   : ((int32_t)kParamCount - 1 - GB_PARAMS_INSTRUMENT_ONLY))
+// notes §7, §9 - the last two registration indices of each variant
+#define GB_BYPASS_INDEX(instrument)    ((instrument) ? ((int32_t)kParamCount - 2) \
+                                                   : ((int32_t)kParamCount - 2 - GB_PARAMS_INSTRUMENT_ONLY))
+#define GB_PASS_ON_INDEX(instrument)    (GB_BYPASS_INDEX(instrument) + 1)
 
 #define GB_CHANNELS    (2)
 

@@ -310,6 +310,7 @@ struct tGbBridge {
     // gbBridge.c notes §81 - playing out: the devices in order of preference
     pthread_mutex_t outputsLock;               // around the list only; taken inside configLock, never the other way
     tGbOutputs      outputs;
+    _Atomic bool    passOn;                    // params notes §9
     _Atomic bool    outputsFollow;             // false: None was chosen
     _Atomic bool    outputsMoved;              // the order changed by hand, so act on it at once
     _Atomic bool    outputForgotten;           // one was taken off the list; it may be the one in use

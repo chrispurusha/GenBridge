@@ -18,7 +18,7 @@ fi
 # A HOST needs those and a plug-in does not, which is why this list is one file longer than
 # do-vst3's. No CMake, no vstgui, no helper classes.
 clang++ -O2 -std=gnu++17 -fobjc-arc -Wall \
-    -I "$SDK" \
+    -I "$SDK" -I "$HERE/../plugin" -I "$HERE/../poc" -I "$HERE/../../SynthLib/audio" -I "$HERE/../../SynthLib/src" \
     -o "$HERE/vst3host" \
     "$HERE/vst3host.mm" \
     "$SDK/public.sdk/source/vst/vstinitiids.cpp" \

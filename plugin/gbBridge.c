@@ -41,6 +41,8 @@
 // needs to see.
 static uint8_t gb_channel_for(tGbBridge * self, int16_t incoming);
 static void gb_close_capture(tGbBridge * self);
+#define METER_SECONDS    (0.3)
+
 static void gb_close_capture_locked(tGbBridge * self);
 static void gb_device_list_changed(void * user);
 static void gb_publish_midi_waiting(tGbBridge * self, bool waiting, const char * name);
@@ -227,6 +229,18 @@ static void gb_send_controller(tGbBridge * self, uint32_t id, double value, uint
 
 // Peak-hold with a slow decay, which is what makes a meter readable: a true instantaneous peak
 // on a 30 Hz repaint shows almost nothing of a transient.
+// gbDraw notes §34. The panel may set the top to 0 in between: at worst one block's is kept or lost
+static void meter_level(_Atomic float * top, _Atomic float * mean, float peak, float square, int32_t frames, double rate) {
+    float was  = atomic_load(mean);
+    float near = (rate > 0.0) ? (float)((double)frames / ((METER_SECONDS * rate) + (double)frames)) : 1.0f;
+
+    atomic_store(mean, was + ((square - was) * near));
+
+    if (peak > atomic_load(top)) {
+        atomic_store(top, peak);
+    }
+}
+
 static void gb_publish_status(tGbBridge * self, const float *const * out, int32_t frames, double fill, float gain) {
     tGbStatus * status            = gb_status(self->statusSlot);
 
@@ -234,6 +248,7 @@ static void gb_publish_status(tGbBridge * self, const float *const * out, int32_
         return;
     }
     float       peak[GB_CHANNELS] = {0.0f, 0.0f};
+    float       mean[GB_CHANNELS] = {0.0f, 0.0f};
 
     for (int c = 0; c < GB_CHANNELS; c++) {
         for (int32_t i = 0; i < frames; i++) {
@@ -242,9 +257,11 @@ static void gb_publish_status(tGbBridge * self, const float *const * out, int32_
             if (magnitude > peak[c]) {
                 peak[c] = magnitude;
             }
+            mean[c] += magnitude * magnitude;
         }
 
         peak[c] *= gain;
+        mean[c] *= (frames > 0) ? ((gain * gain) / (float)frames) : 0.0f;
     }
 
     float       heldLeft          = atomic_load(&status->peakLeft) * 0.85f;
@@ -252,6 +269,9 @@ static void gb_publish_status(tGbBridge * self, const float *const * out, int32_
 
     atomic_store(&status->peakLeft, (peak[0] > heldLeft) ? peak[0] : heldLeft);
     atomic_store(&status->peakRight, (peak[1] > heldRight) ? peak[1] : heldRight);
+
+    meter_level(&status->topLeft, &status->meanLeft, peak[0], mean[0], frames, self->audio.hostRate);
+    meter_level(&status->topRight, &status->meanRight, peak[1], mean[1], frames, self->audio.hostRate);
 
     atomic_store(&status->fillFrames, fill);
     atomic_store(&status->driftPpm, drift_measured_ppm(&self->audio.drift));
@@ -1293,6 +1313,7 @@ tGbBridge * gb_bridge_create(bool instrument) {
     pthread_mutex_init(&self->outputsLock, NULL);
     gb_outputs_load(&self->outputs);
     atomic_store(&self->outputsFollow, true);
+    atomic_store(&self->passOn, true);
     pthread_cond_init(&self->wakeCond, NULL);
     memset(self->lastWire, 0xFF, sizeof(self->lastWire));    // -1 throughout: nothing sent yet
     self->lastWireDestination = -1;
@@ -1481,6 +1502,8 @@ void gb_bridge_parameter(tGbBridge * self, uint32_t id, double value, int32_t sa
         atomic_store(&self->lastOffsetChangeMs, capture_bridge_now_ms());
         atomic_store(&self->offsetDirty, true);
         gb_wake_worker(self);
+    } else if (id == kParamPassOn) {
+        atomic_store(&self->passOn, value >= 0.5);      // kept here only to be saved
     } else if (id == kParamRole) {
         int wanted = gb_role_of(value);
 

@@ -216,9 +216,11 @@ PLAYING THE MIX OUT OF ANOTHER DEVICE
 
 GenBridge (the effect) also works the other way round. Put it last on the main
 track, set Role to "Play out of a device", and choose the Device and Output. The
-mix then comes from that device, at its own rate, whatever your DAW is set to,
-and the DAW's own output goes silent. Set the level with Trim. The whole guide,
-with pictures, opens from the plug-in's Help menu, and is here:
+mix then comes from that device, at its own rate, whatever your DAW is set to and
+whatever card that one is using. It also goes on to the DAW's own output, so its
+meters move: if you hear everything twice, switch "Pass on to host" to Off. Set
+the level with Trim. The whole guide, with pictures, opens from the plug-in's
+Help menu, and is here:
 
     https://github.com/chrispurusha/GenBridge/blob/main/Docs/playing-out.md
 

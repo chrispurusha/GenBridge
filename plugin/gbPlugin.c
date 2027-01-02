@@ -501,6 +501,7 @@ static uint32_t gb_state_params(const tSynthLibPluginDesc * desc, const void * d
     }
     put_value(out, capacity, &count, kParamExtraLatency, active.extraLatencyMs / GB_EXTRA_LATENCY_MAX_MS);
     put_value(out, capacity, &count, kParamRole, gb_role_normalized(active.role));
+    put_value(out, capacity, &count, kParamPassOn, active.passOn ? 1.0 : 0.0);
 
     if (active.playsNone) {
         put_value(out, capacity, &count, kParamDevice, 0.0);
@@ -758,9 +759,14 @@ static void gb_process(void * inst, const float *const * in, uint32_t numIn, flo
         return;
     }
 
-    // params notes §8 - the mix goes out to the device and the host gets silence; what was not played stays the host's
+    // params notes §8 - the mix goes out to the device; what was not played stays the host's
     if (playing(g)) {
         if (bypassed(g) || !gb_bridge_play(g->bridge, in, (int32_t)numIn, (int32_t)frames)) {
+            pass_through(in, numIn, out, frames);
+            return;
+        }
+
+        if (atomic_load(&g->values[kParamPassOn]) >= 0.5) {      // params notes §9
             pass_through(in, numIn, out, frames);
             return;
         }
@@ -882,6 +888,8 @@ static void gb_on_edit(void * user, const tGbEditRequest * request) {
             break;
         case eGbEditRole:         id = kParamRole;
             break;
+        case eGbEditPassOn:       id = kParamPassOn;
+            break;
 
         case eGbEditExtraLatency:
             id                       = kParamExtraLatency;
@@ -948,6 +956,7 @@ static void gb_sync(void * user, bool instrument) {
     align.aligning     = !instrument && (role == GB_ROLE_ALIGN);
     align.playing      = !instrument && (role == GB_ROLE_PLAY);
     align.bypassed     = synthlib_plugin_param_value(g, kParamBypass) >= 0.5;
+    align.passOn       = synthlib_plugin_param_value(g, kParamPassOn) >= 0.5;
     align.autoSet      = gb_align_sender_auto_set(g->alignSender);
     gb_align_receiver_status(g->alignReceiver, &align.status);
     gb_draw_set_align(&align);
@@ -1050,17 +1059,17 @@ static void * gb_create_view(const tSynthLibPluginDesc * desc, void * inst, doub
 
 static long gb_editor_width_load(void) {
     prefs_init("GenBridge");
-    return prefs_get_int("editorWidth", 0);
+    return prefs_get_int("editorWidthWide", 0);
 }
 
 static void gb_editor_width_save(long width) {
     prefs_init("GenBridge");
-    prefs_set_int("editorWidth", width);
+    prefs_set_int("editorWidthWide", width);
 }
 
 #else
 #define GB_PREFS_APP      CFSTR("com.chrispurusha.genbridge")
-#define GB_PREFS_WIDTH    CFSTR("editorWidth")
+#define GB_PREFS_WIDTH    CFSTR("editorWidthWide")
 
 static long gb_editor_width_load(void) {
     CFPropertyListRef value = CFPreferencesCopyAppValue(GB_PREFS_WIDTH, GB_PREFS_APP);

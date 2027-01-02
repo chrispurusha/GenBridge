@@ -35,13 +35,15 @@ Start with the first. It needs nothing installed beyond the plug-in. Use one way
 3. Set **Role** to *Play out of a device*.
 4. Choose the **Device**, and the **Output** pair. The line under the name turns green, and the sound comes from that device.
 5. Set the level with **Trim**.
+6. If Live's own output is something you can hear, switch **Pass on to host** to *Off*, or you hear everything twice. On GenBridge Clock leave it *On*: nobody hears it, and Live's main meter moves.
 
-<img src="images/play-out-panel.png" width="496" alt="GenBridge's panel, playing a track out of a device with a delay of 12.2 ms">
+<img src="images/play-out-panel.png" width="666" alt="GenBridge's panel, playing a track out of the Mac's speakers, with Trim and the level meter upright at the right">
 
 What to look at:
 
 - **Delay** is how much later the sound leaves the card than it reaches GenBridge. A smaller **Buffer** makes it shorter.
 - **Rate** lists the rates the device has, and says how the sound is resampled. With Live at another rate it is converted from that. At the same rate it is still resampled, by a few millionths, as the two run on separate clocks.
+- **Level**, at the right, is the sound after Trim: bright the average, dim the peak, and above it the highest since you last clicked that figure. Keep it below 0.
 - **under** and **resync** should stay at 0. If they climb, choose a larger Buffer.
 - **drift** is how far apart the two clocks run. Tens are normal, and are corrected.
 
@@ -99,8 +101,8 @@ It appears as two devices, in any program's list:
 
 | | |
 |---|---|
-| **GenBridge Clock** | The one to play to. 8 outputs, at 44.1, 48, 88.2 or 96 kHz |
-| **GenBridge Clock Return** | What was played to it, to be listened to. 8 inputs, always at the clock's rate |
+| **GenBridge Clock** | The one to play to. One stereo pair, at 44.1, 48, 88.2 or 96 kHz. For 8 outputs, choose the 8-channel format in Audio MIDI Setup |
+| **GenBridge Clock Return** | What was played to it, to be listened to. One stereo pair, or 8 inputs by the same choice, always at the clock's rate |
 
 They are apart so that a DAW never finds its own output among its inputs, where a monitored track would howl. Neither is ever taken for the Mac's own sound.
 
@@ -112,7 +114,8 @@ They are apart so that a DAW never finds its own output among its inputs, where 
 | *none of the devices below is connected* | They are unplugged or switched off. It starts by itself when one is back |
 | It plays out of the wrong device | The first connected one in the order of preference is used. Move yours **Up** |
 | *bypassed* | Switch the plug-in on in the DAW |
-| Everything twice, slightly apart | Two ways at once. Use GenBridge on the main track, or GenBridge Monitor, not both |
+| Everything twice, slightly apart | The DAW's own output can be heard too: switch **Pass on to host** to *Off*. Or two ways at once: use GenBridge on the main track, or GenBridge Monitor, not both |
+| The DAW's main meter does not move | Switch **Pass on to host** to *On* |
 | The DAW's main volume does nothing | It comes after the plug-in. Use GenBridge's **Trim** |
 | No metronome | It does not pass the main track. Use GenBridge Clock and GenBridge Monitor for that |
 | Clicks, and **under** or **resync** climbing | A larger **Buffer**, in GenBridge or the DAW. In GenBridge Monitor, more **Safety** |

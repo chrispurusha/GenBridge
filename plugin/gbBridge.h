@@ -121,6 +121,7 @@ typedef struct {
     double   offsetMs;
     double   extraLatencyMs; // params notes §5
     int      role;           // GB_ROLE_* - params notes §6
+    bool     passOn;         // params notes §9
     bool     hostInput;      // capture from the host's own input rather than from a device
     bool     valid;
     bool     playsNone;      // playing out, and None was chosen

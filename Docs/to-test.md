@@ -186,7 +186,7 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
   device. Six simulated sessions gave the same output before and after, and the Analog Keys opened with the same latency; not yet tried in Live.
 
 - [ ] **Play out of a device (2027-01-02).** README, "Playing out of another device"; gbParams notes §8. In Live, set to some other device or rate: GenBridge last on
-  Main, Role "Play out of a device", choose the card. The mix comes from the card, Live's own output is silent, under and resync stay 0 for a long play, and the Delay
+  Main, Role "Play out of a device", choose the card. The mix comes from the card, Live's own output carries it too until *Pass on to host* is Off, under and resync stay 0 for a long play, and the Delay
   row reads about 15 ms. Then: export (the file holds the mix), unplug the card (the mix goes to Live's output) and plug it back, turn the role to Capture and back (each has
   its own device), save and reopen. Checked so far only from tools/vst3check, on the CalDigit at 48 kHz and the speakers at 44.1 kHz.
 - [ ] **Shorter, steadier buffer (2027-01-02).** captureBridge notes §40-44. Captures report about 1.5 ms less latency at 48 kHz. In a busy set: under and resync stay 0, no click
@@ -206,3 +206,7 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
 - [ ] **Rate: only what the device has, and how it is resampled (2027-01-02).** gbDraw notes §33. On the QU-24 it should list 48000 alone, and say "resampled from 44100" with Live at 44.1 kHz, and "resampled only to match clocks" at 48.
 - [ ] **The Trim bars (2027-01-02).** GenBridge and GenBridge Monitor: no snap near 0 dB; double-click goes to 0 dB; a drag can run past the ends. In Live, does a double-click on the plug-in's
   Trim still reach it, and is the drag recorded as automation?
+
+- [ ] **Pass on to host, and the upright meter (2027-01-02).** gbParams notes §9, gbDraw notes §34. Playing out, Live's main meter moves; Off makes it stop, with no click at the
+  card; the choice is saved with the set. The meter on the right agrees with Live's own on the same track (Trim at 0 dB), its readout resets on a click, and the window opens at its new width.
+- [ ] **GenBridge Clock as one stereo pair (2027-01-02).** After reinstalling it, Live lists outputs 1 - 2 only; the 8-channel format in Audio MIDI Setup gives 8, and is kept after a restart.

@@ -44,6 +44,7 @@ static int                        gFailed;
 static AudioObjectID              gAsked[8];
 static UInt64                     gAction[8];
 static int                        gAsks;
+static CFPropertyListRef          gKept;       // what the driver stored
 
 static void check(const char * what, bool good) {
     printf("  %-66s %s\n", what, good ? "ok" : "FAILED");
@@ -69,14 +70,14 @@ static OSStatus host_changed(AudioServerPlugInHostRef host, AudioObjectID object
 static OSStatus host_read(AudioServerPlugInHostRef host, CFStringRef key, CFPropertyListRef * out) {
     (void)host;
     (void)key;
-    (void)out;
-    return 1;
+    *out = (gKept != NULL) ? CFRetain(gKept) : NULL;
+    return (gKept != NULL) ? noErr : 1;
 }
 
 static OSStatus host_write(AudioServerPlugInHostRef host, CFStringRef key, CFPropertyListRef data) {
     (void)host;
     (void)key;
-    (void)data;
+    gKept = CFRetain(data);
     return noErr;
 }
 
@@ -131,6 +132,25 @@ static OSStatus set_rate(AudioObjectID device, double rate) {
     AudioObjectPropertyAddress address = at(kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal);
 
     return (*gDriver)->SetPropertyData(gDriver, device, 0, &address, 0, NULL, sizeof(rate), &rate);
+}
+
+static AudioStreamBasicDescription format_of(AudioObjectID stream) {
+    AudioObjectPropertyAddress  address = at(kAudioStreamPropertyPhysicalFormat, kAudioObjectPropertyScopeGlobal);
+    AudioStreamBasicDescription format  = {0};
+    UInt32                      used    = 0;
+
+    (*gDriver)->GetPropertyData(gDriver, stream, 0, &address, 0, NULL, sizeof(format), &used, &format);
+    return format;
+}
+
+static OSStatus set_channels(AudioObjectID stream, UInt32 channels) {
+    AudioObjectPropertyAddress  address = at(kAudioStreamPropertyPhysicalFormat, kAudioObjectPropertyScopeGlobal);
+    AudioStreamBasicDescription format  = format_of(stream);
+
+    format.mChannelsPerFrame = channels;
+    format.mBytesPerFrame    = channels * (UInt32)sizeof(float);
+    format.mBytesPerPacket   = format.mBytesPerFrame;
+    return (*gDriver)->SetPropertyData(gDriver, stream, 0, &address, 0, NULL, sizeof(format), &format);
 }
 
 static UInt32 stream_of(AudioObjectID device, AudioObjectPropertyScope scope) {
@@ -361,7 +381,55 @@ static void test_bundle(const char * path) {
     set_rate(clock, 48000.0);
     answer_asks();
 
-    // ---- the sound
+    // ---- channels: notes §5
+    check("it starts with one stereo pair, and its return too", (format_of(out).mChannelsPerFrame == 2) && (format_of(in).mChannelsPerFrame == 2));
+
+    float                     pair[BLOCK * 2], back_pair[(BLOCK * 2) + 1];
+
+    (*gDriver)->StartIO(gDriver, clock, 0);
+    (*gDriver)->StartIO(gDriver, back, 0);
+
+    const UInt64              from      = (UInt64)stamp_of(clock).frame;
+
+    for (int i = 0; i < (BLOCK * 2); i++) {
+        pair[i] = (float)(i + 1);
+    }
+
+    back_pair[BLOCK * 2] = -1.0f;
+    play(clock, from, (void *)pair, BLOCK);
+    hear(back, from, (void *)back_pair, BLOCK);
+    check("a pair played is the pair heard, and nothing past it is touched", (memcmp(pair, back_pair, sizeof(pair)) == 0) && (back_pair[BLOCK * 2] == -1.0f));
+    (*gDriver)->StopIO(gDriver, clock, 0);
+    (*gDriver)->StopIO(gDriver, back, 0);
+
+    check("other numbers of channels are refused, and its return's cannot be set", (set_channels(out, 6) != noErr) && (set_channels(in, 8) != noErr) && (gAsks == 0));
+    check("8 are there to be chosen, for both", (set_channels(out, 8) == noErr) && (gAsks == 2));
+    answer_asks();
+    check("and both then have them, at the same rate", (format_of(out).mChannelsPerFrame == 8) && (format_of(in).mChannelsPerFrame == 8) && (rate_of(clock) == 48000.0));
+    set_rate(clock, 96000.0);
+    answer_asks();
+    check("a change of rate keeps them", (format_of(out).mChannelsPerFrame == 8) && (format_of(in).mChannelsPerFrame == 8));
+    set_rate(clock, 48000.0);
+    answer_asks();
+    set_channels(out, 2);
+    answer_asks();
+    check("and back to 2", format_of(out).mChannelsPerFrame == 2);
+
+    SInt32                    kept      = 0;
+
+    check("the choice is stored", (gKept != NULL) && CFNumberGetValue(gKept, kCFNumberSInt32Type, &kept) && (kept == 2));
+    kept  = 5;
+    gKept = CFNumberCreate(NULL, kCFNumberSInt32Type, &kept);
+    (*gDriver)->Initialize(gDriver, &gHost);
+    gKept = CFSTR("8");
+    (*gDriver)->Initialize(gDriver, &gHost);
+    check("anything else found stored is ignored", format_of(out).mChannelsPerFrame == 2);
+    kept  = 8;
+    gKept = CFNumberCreate(NULL, kCFNumberSInt32Type, &kept);
+    (*gDriver)->Initialize(gDriver, &gHost);
+    check("8 stored are there at the next start of the Mac", (format_of(out).mChannelsPerFrame == 8) && (format_of(in).mChannelsPerFrame == 8));
+
+    // ---- the sound, all 8 from here
     (*gDriver)->StartIO(gDriver, clock, 0);
     (*gDriver)->StartIO(gDriver, back, 0);
 

@@ -26,6 +26,7 @@
 #define GB_CLOCK_RETURN_NAME    "GenBridge Clock Return"
 #define GB_CLOCK_RETURN_UID     "GenBridgeClockReturn"
 
-#define GB_CLOCK_CHANNELS       (8)
+#define GB_CLOCK_CHANNELS       (8)      // the most
+#define GB_CLOCK_USUAL          (2)      // until the 8-channel format is chosen. Notes §5
 
 #endif // GB_CLOCK_H

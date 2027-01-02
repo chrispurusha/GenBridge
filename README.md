@@ -2,18 +2,31 @@
 
 [![GenBridge: a second audio device, in your DAW. For Mac and Linux](Docs/GenBridge-promo.png)](https://github.com/chrispurusha/GenBridge)
 
-Brings a second audio device into your DAW, without an aggregate device: a synth's own USB output, a drum module, another interface.
-A VST3 and an Audio Unit for Mac, with a small application beside them, and a VST3 for Linux (experimental).
+**Use more than one audio device in your DAW at once. Any of them, in or out, each on its own clock, with no aggregate device.**
+
+Your DAW gives you one audio device. Your studio has several: the synth with its own USB output, the drum machine, the guitar processor, the interface on the desk, the speakers on the laptop.
+GenBridge puts them in the same project:
+
+- **Bring a device in.** Put GenBridge on a track, choose the device, and its audio is there, ready to record.
+- **Play hardware like a plug-in.** GenBridge Instrument sends the notes, brings the synth's sound back, and measures how late it answers, so your DAW can line the recording up.
+- **Send the mix out.** Put GenBridge last on the main track and it plays out of whichever device you like, at that device's own rate. Unplug it, and the next on your list takes over.
+- **Keep them together.** No two devices run at quite the same speed, and that is what makes two at once click. GenBridge measures the difference all the time and cancels it.
+- **Play through, with no DAW at all.** GenBridge Monitor, a small app, connects one device to another, with an Audio Unit such as an amp simulator in between.
+
+<img src="Docs/images/play-out-panel.png" width="560" alt="GenBridge playing a mix out of the Mac's speakers, with its order of preference, Trim and level meter">
+
+It is a VST3 and an Audio Unit for Mac, and a VST3 for Linux (experimental). It is free and open source. Donations are gratefully received: see [Support](#support).
+
+> **Testers wanted.** GenBridge is a beta, and every studio is different. If you have a second device and a few minutes, please try it and
+> [tell me how it went](https://github.com/chrispurusha/GenBridge/issues/new), working or not. What helps most is [here](#help-test-it).
 
 **The easiest way to install it is with [ChrisPurushaInstaller](https://github.com/chrispurusha/ChrisPurushaInstaller)**, which also keeps it up to date and can remove it.
 Or download it from the [releases page](https://github.com/chrispurusha/GenBridge/releases) and follow the "Read Me First.txt" inside:
 
 | | |
 |---|---|
-| Mac | `.dmg`: macOS 12 or later, Apple silicon or Intel. VST3, Audio Unit and GenBridge Monitor |
+| Mac | `.dmg`: macOS 12 or later, Apple silicon or Intel. VST3, Audio Unit, GenBridge Monitor and the optional GenBridge Clock |
 | Linux | `-linux.tar.gz`: glibc 2.31 or later (Ubuntu 20.04, Debian 11), X11 or XWayland. Intel and ARM. VST3 |
-
-It is free and open source. Donations are gratefully received: see [Support](#support).
 
 ## What it does
 
@@ -57,8 +70,8 @@ For a DAW set to one device or one sample rate, and speakers on another:
 ![GenBridge, last on the main track, plays the mix out of the sound card](Docs/images/play-out.svg)
 
 1. Put **GenBridge** last on the main track, and set its **Role** to *Play out of a device*.
-2. Choose the **Device**, and the **Output** pair. The DAW's own output goes silent, and the mix comes from that device.
-3. Set the level with **Trim**: the DAW's main volume comes after the plug-in.
+2. Choose the **Device**, and the **Output** pair. The mix comes from that device. It also goes on to the DAW's own output, so its meters move: if you can hear that too, switch **Pass on to host** to *Off*.
+3. Set the level with **Trim**, beside the meter: the DAW's main volume comes after the plug-in.
 
 Every device you choose is remembered in order of preference: GenBridge plays out of the first that is connected, and moves to the next when one is unplugged.
 
@@ -114,10 +127,17 @@ A beta.
 
 | | |
 |---|---|
-| Mac | Working, with real devices, in Ableton Live |
+| Mac | Working, with real devices, in Ableton Live. Playing out of a device and GenBridge Clock are new, and have had little use yet |
 | Linux | Opens in REAPER on ARM, and has recorded from a USB interface. Bridging a device into a track has not been checked there, and the Intel and AMD version has not been run yet |
 
-A report helps, that something works as much as that it does not: please [open an issue](https://github.com/chrispurusha/GenBridge/issues/new) with your system, your DAW and the device.
+### Help test it
+
+A report helps, that something works as much as that it does not. Please [open an issue](https://github.com/chrispurusha/GenBridge/issues/new) with your system, your DAW and the device. Most useful now:
+
+- **Other DAWs** than Ableton Live: Logic, Cubase, Bitwig, Reaper, Studio One.
+- **Playing out of a device** for a long session: do **under** and **resync**, at the bottom of the panel, stay at 0? What happens when you unplug it and plug it back in?
+- **GenBridge Clock** on a Mac other than mine: does it install, and does your DAW run from it?
+- **Linux**, above all on Intel and AMD.
 
 ## Building
 
