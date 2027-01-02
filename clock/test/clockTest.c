@@ -192,9 +192,11 @@ static void fill(float(*samples)[GB_CLOCK_CHANNELS], UInt64 frame, UInt32 frames
 }
 
 static bool silent(float(*samples)[GB_CLOCK_CHANNELS], UInt32 frames) {
-    for (UInt32 i = 0; i < frames * GB_CLOCK_CHANNELS; i++) {
-        if (samples[0][i] != 0.0f) {
-            return false;
+    for (UInt32 i = 0; i < frames; i++) {
+        for (int c = 0; c < GB_CLOCK_CHANNELS; c++) {
+            if (samples[i][c] != 0.0f) {
+                return false;
+            }
         }
     }
 
@@ -269,7 +271,52 @@ static bool load(const char * path) {
     IUnknownVTbl ** maker = ((list != NULL) && (CFArrayGetCount(list) == 1))
                             ? CFPlugInInstanceCreate(NULL, CFArrayGetValueAtIndex(list, 0), kAudioServerPlugInTypeUUID) : NULL;
 
+    if (list != NULL) {
+        CFRelease(list);
+    }
+    CFRelease(url);
     return (maker != NULL) && ((*maker)->QueryInterface(maker, CFUUIDGetUUIDBytes(kAudioServerPlugInDriverInterfaceUUID), (LPVOID *)&gDriver) == S_OK);
+}
+
+// Requests no sane host makes: any object, scope and size, in room of exactly that size. It answers or refuses, and never writes past it
+static bool survives_nonsense(void) {
+    static const UInt32 kAsked[] = {
+        'bcls', 'clas', 'stdv', 'lnam', 'lmak', 'uid ', 'muid', 'tran', 'ownd', 'stm#', 'ctrl', 'akin', 'clkd', 'livn', 'goin', 'dflt', 'sflt',
+        'ltnc', 'saft', 'hidn', 'ring', 'nsrt', 'nsr#', 'dch2', 'srnd', 'clok', 'cstb', 'fwvn', 'sact', 'sdir', 'term', 'schn', 'sfmt', 'pft ',
+        'sfma', 'pfta', 'dev#', 'uidd', 'rsrc', 'box#', 'uidb', 'zzzz', 0
+    };
+    static const UInt32 kScope[] = {'glob', 'inpt', 'outp', 'ptru', '****', 7};
+    UInt32              seed     = 1;
+
+    for (int i = 0; i < 200000; i++) {
+        seed = (seed * 1664525u) + 1013904223u;
+
+        const UInt32               pick    = seed >> 8;
+        AudioObjectPropertyAddress address = {kAsked[pick % (sizeof(kAsked) / sizeof(kAsked[0]))], kScope[(pick >> 7) % 6], (pick >> 10) % 3};
+        const AudioObjectID        object  = (pick >> 12) % 9;
+        const UInt32               size    = ((pick >> 16) % 5 == 0) ? 512 : ((pick >> 16) % 61);
+        UInt32                     used    = 0;
+        unsigned char *            room    = malloc((size > 0) ? size : 1);
+        Boolean                    can     = false;
+
+        (*gDriver)->HasProperty(gDriver, object, 0, &address);
+        (*gDriver)->IsPropertySettable(gDriver, object, 0, &address, &can);
+        (*gDriver)->GetPropertyDataSize(gDriver, object, 0, &address, 0, NULL, &used);
+        used = 0;
+
+        const OSStatus             result  = (*gDriver)->GetPropertyData(gDriver, object, 0, &address, 0, NULL, size, &used, room);
+
+        if ((result == noErr) && (used > size)) {
+            free(room);
+            return false;
+        }
+        memset(room, (int)(pick & 0xFF), size);
+
+        (*gDriver)->SetPropertyData(gDriver, object, 0, &address, 0, NULL, size, room);
+        free(room);
+    }
+
+    return true;
 }
 
 static void test_bundle(const char * path) {
@@ -301,6 +348,8 @@ static void test_bundle(const char * path) {
          && (stream_of(back, kAudioObjectPropertyScopeOutput) == 0));
     check(  "every property two devices and two streams need is there", complete(clock, kDevice, sizeof(kDevice) / 4) && complete(back, kDevice, sizeof(kDevice) / 4)
          && complete(out, kStream, sizeof(kStream) / 4) && complete(in, kStream, sizeof(kStream) / 4));
+
+    check("nonsense asked of it is refused, and nothing is written past the room given", survives_nonsense() && (gAsks == 0));
 
     // ---- rates
     check("a rate it lacks is refused", set_rate(clock, 12345.0) != noErr);
