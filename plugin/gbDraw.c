@@ -22,6 +22,7 @@
 
 #include <math.h>      // round, to snap the offset to the fine grid after a coarse step
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
