@@ -1,6 +1,6 @@
 # GenBridge
 
-[![GenBridge: a second audio device, in your DAW. For Mac and Linux](Docs/GenBridge-promo.png)](https://github.com/chrispurusha/GenBridge)
+[![GenBridge: all your audio devices, in your DAW. For Mac and Linux, with GenBridge Clock for the Mac](Docs/GenBridge-promo.png)](https://github.com/chrispurusha/GenBridge)
 
 **Use more than one audio device in your DAW at once. Any of them, in or out, each on its own clock, with no aggregate device.**
 
