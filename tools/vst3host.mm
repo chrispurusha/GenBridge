@@ -45,6 +45,8 @@ DEF_CLASS_IID(IPlugFrame)
 // notes §8 - runs the plug-in in real time, on silence with a tone far too quiet to hear
 static std::atomic<bool> gRunning;
 
+static double gHostRate = 48000.0;
+
 static void run_audio(Vst::IAudioProcessor * processor) {
     mach_timebase_info_data_t base;
     float                     in[2][128], out[2][128];
@@ -54,13 +56,13 @@ static void run_audio(Vst::IAudioProcessor * processor) {
 
     mach_timebase_info(&base);
 
-    const double              step    = (128.0 / 48000.0) * 1.0e9 * (double)base.denom / (double)base.numer;
+    const double              step    = (128.0 / gHostRate) * 1.0e9 * (double)base.denom / (double)base.numer;
     const uint64_t            began   = mach_absolute_time();
 
     for (uint64_t block = 0; gRunning; block++) {
         for (int i = 0; i < 128; i++) {
             in[0][i] = in[1][i] = 1.0e-5f * (float)sin(phase);
-            phase   += 2.0 * M_PI * 440.0 / 48000.0;
+            phase   += 2.0 * M_PI * 440.0 / gHostRate;
         }
         Vst::ProcessData     data;
         Vst::AudioBusBuffers from, to;
@@ -147,6 +149,8 @@ static void usage(void) {
             "  --audio N     which audio class to load when the plug-in registers several (default 0)\n"
             "  --state FILE  load FILE as the saved state and run the plug-in in real time, so its figures live\n"
             "  --gap S       seconds between two --click, 0.5 if not given; 0.2 makes a double-click\n"
+            "  --drag X,Y,X2,Y2   press at the first point, drag to the second and let go; --hold never lets go\n"
+            "  --rate HZ     what the host runs at with --state, 48000 if not given\n"
             "  --click X,Y   send a mouse-down to the plug-in's view at canvas point X,Y before the\n"
             "                shot, so a drop-down or other click-driven state can be captured\n"
             "  --seconds N   quit after N seconds (default: run until the window is closed)\n"
@@ -170,6 +174,8 @@ int main(int argc, const char ** argv) {
     double       gap        = 0.5;          // seconds between two clicks
     double       clickY[4]  = { -1.0, -1.0, -1.0, -1.0 };
     int          clicks     = 0;
+    double       drag[4]    = { -1.0, -1.0, -1.0, -1.0 };
+    bool         hold       = false;
     const char * statePath  = nullptr;
     int          wantW      = 0;
     int          wantH      = 0;
@@ -194,6 +200,13 @@ int main(int argc, const char ** argv) {
             if (seconds <= 0.0) {
                 seconds = 3.0;
             }
+        } else if ((strcmp(argv[i], "--drag") == 0) && ((i + 1) < argc)) {
+            sscanf(argv[++i], "%lf,%lf,%lf,%lf", &drag[0], &drag[1], &drag[2], &drag[3]);
+            seconds = (seconds <= 0.0) ? 3.0 : seconds;
+        } else if ((strcmp(argv[i], "--rate") == 0) && ((i + 1) < argc)) {
+            gHostRate = atof(argv[++i]);
+        } else if (strcmp(argv[i], "--hold") == 0) {
+            hold = true;
         } else if ((strcmp(argv[i], "--gap") == 0) && ((i + 1) < argc)) {
             gap = atof(argv[++i]);
         } else if ((strcmp(argv[i], "--size") == 0) && ((i + 1) < argc)) {
@@ -322,7 +335,7 @@ int main(int argc, const char ** argv) {
             Vst::IConnectionPoint * b = nullptr;
             MemStream               forComponent;
             MemStream               forController;
-            Vst::ProcessSetup       setup = { Vst::kRealtime, Vst::kSample32, 128, 48000.0 };
+            Vst::ProcessSetup       setup = { Vst::kRealtime, Vst::kSample32, 128, gHostRate };
 
             component->queryInterface(Vst::IConnectionPoint::iid, (void **)&a);
             controller->queryInterface(Vst::IConnectionPoint::iid, (void **)&b);
@@ -431,6 +444,32 @@ int main(int argc, const char ** argv) {
 
                 [target mouseDown:down];
                 fprintf(stdout, "clicked the plug-in view at canvas %.0f,%.0f\n", cx, cy);
+            });
+        }
+
+        if (drag[0] >= 0.0) {
+            double x = drag[0], y = drag[1], toX = drag[2], toY = drag[3];
+
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                NSView * target = [[container subviews] firstObject];
+                double   scale  = [target bounds].size.width / 520.0;
+
+                for (int step = 0; step <= (hold ? 9 : 10); step++) {
+                    double      along = (step > 8) ? 1.0 : ((double)step / 8.0);
+                    NSPoint     local = NSMakePoint((x + ((toX - x) * along)) * scale, [target bounds].size.height - ((y + ((toY - y) * along)) * scale));
+                    NSEventType type  = (step == 0) ? NSEventTypeLeftMouseDown : ((step == 10) ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDragged);
+                    NSEvent *   event = [NSEvent mouseEventWithType:type location:[target convertPoint:local toView:nil] modifierFlags:0
+                                                          timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:[window windowNumber]
+                                                            context:nil eventNumber:0 clickCount:1 pressure:1.0];
+
+                    if (type == NSEventTypeLeftMouseDown) {
+                        [target mouseDown:event];
+                    } else if (type == NSEventTypeLeftMouseUp) {
+                        [target mouseUp:event];
+                    } else {
+                        [target mouseDragged:event];
+                    }
+                }
             });
         }
 

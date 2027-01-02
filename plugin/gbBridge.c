@@ -548,11 +548,40 @@ static void gb_tell_settings(tGbBridge * self, const tDeviceSettings * settings)
     }
 }
 
+// notes §81 - true: the one in use, or waited for, is the one that was forgotten, so it is let go
+static bool gb_let_go_of_forgotten(tGbBridge * self) {
+    if (!atomic_exchange(&self->outputForgotten, false) || !self->selectorPlays) {
+        return false;
+    }
+    pthread_mutex_lock(&self->audio.configLock);
+    pthread_mutex_lock(&self->outputsLock);
+    bool gone  = (self->deviceSelector[0] != '\0') && (gb_outputs_find(&self->outputs, self->deviceSelector) < 0);
+    bool empty = self->outputs.count == 0;
+
+    pthread_mutex_unlock(&self->outputsLock);
+
+    if (gone) {
+        gb_capture_live_settings(self);        // for when it is chosen again
+        self->deviceSelector[0]  = '\0';
+        self->savedDeviceName[0] = '\0';
+        atomic_store(&self->savedDevicePending, false);
+    }
+    pthread_mutex_unlock(&self->audio.configLock);
+
+    if (gone && empty && !atomic_load(&self->outputChosen)) {
+        atomic_store(&self->outputsFollow, false);      // as if None was chosen, and saved as that
+        atomic_store(&self->wantedDevice, 0);
+        gb_publish_waiting(self, false, NULL);
+        gb_send_message(self, "gbDeviceSlot", 0);
+    }
+    return gone;
+}
+
 // notes §81 - which device to play out of. True: the one that is open stays as it is, and there is nothing to do
-static bool gb_follow_outputs(tGbBridge * self, const tDeviceInfo * list, uint32_t count, int * index) {
+static bool gb_follow_outputs(tGbBridge * self, const tDeviceInfo * list, uint32_t count, int * index, bool forgot) {
     bool                asked  = atomic_exchange(&self->deviceAsked, false);
     bool                chosen = atomic_exchange(&self->outputChosen, false);
-    bool                moved  = atomic_exchange(&self->outputsMoved, false);
+    bool                moved  = atomic_exchange(&self->outputsMoved, false) || forgot;
     const tDeviceInfo * best   = NULL;
     const tDeviceInfo * open   = NULL;
 
@@ -647,8 +676,8 @@ static void gb_change_outputs(tGbBridge * self, int i, int by) {
     }
     pthread_mutex_unlock(&self->outputsLock);
 
-    if (changed && (by != 0)) {
-        atomic_store(&self->outputsMoved, true);
+    if (changed) {
+        atomic_store((by != 0) ? &self->outputsMoved : &self->outputForgotten, true);
         gb_look_again(self);
     }
 }
@@ -677,7 +706,8 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
     tDeviceInfo chosen;
     bool        found = false;
 
-    int         index = atomic_load(&self->wantedDevice);
+    bool        forgot = gb_let_go_of_forgotten(self);
+    int         index  = atomic_load(&self->wantedDevice);
 
     // HOST INPUT OPENS NOTHING, and closes whatever was open. Holding a capture device while the
     // audio is coming from the host would keep hardware nobody is listening to - and on a device
@@ -720,7 +750,7 @@ static void gb_reconfigure_serialised(tGbBridge * self) {
     }
     bool picked = atomic_load(&self->outputChosen);
 
-    if (gb_follow_outputs(self, list, count, &index)) {
+    if (gb_follow_outputs(self, list, count, &index, forgot)) {
         return;
     }
     synthlib_log_line("reconfigure: slot %d, saved uid '%s'", index, self->deviceSelector);

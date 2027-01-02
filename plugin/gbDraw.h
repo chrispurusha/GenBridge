@@ -63,11 +63,13 @@ typedef enum {
     eGbEditOutputUp,      // likewise, `normalized` being the place in the list (notes §32)
     eGbEditOutputDown,
     eGbEditOutputForget,
+    eGbEditOutputMove,    // dragged `by` places, when it is let go
 } tGbEdit;
 
 typedef struct {
     tGbEdit which;
     double  normalized;    // the new value, already normalised for the parameter
+    int     by;            // eGbEditOutputMove only
 } tGbEditRequest;
 
 // notes §2
@@ -88,7 +90,9 @@ void gb_draw_frame(int pixelWidth, int pixelHeight);
 // Hit test in LOGICAL units. Returns true when something was hit; request describes what the host
 // should be told.
 bool gb_draw_click(double x, double y, tGbEditRequest * request);
-bool gb_draw_drag(double x, tGbEditRequest * request);      // the Trim bar held since the click - trim.h notes §2
+bool gb_draw_drag(double x, double y, tGbEditRequest * request);      // the Trim bar held since the click - trim.h notes §2 - or a row of the order
+bool gb_draw_release(tGbEditRequest * request);                       // true: the row let go has a new place (notes §32)
+bool gb_draw_holding(void);                                           // the last click took hold of a row
 
 // Where the pointer is, in canvas coordinates. Fed by the view on every move so an open drop-down
 // can highlight the item under it; harmless to call when no menu is open.

@@ -110,6 +110,7 @@ static int       gMenuChoice = -1;
 #define GB_MENU_LABEL    (64)
 
 static char      gMenuLabels[GB_MENU_MAX][GB_MENU_LABEL];
+static int       gMenuRate[GB_MENU_MAX];     // which of gGbRates each line is: a device's own are not all of them
 static tMenuItem gMenuItems[GB_MENU_MAX];
 
 static void gb_menu_action(int index) {
@@ -539,27 +540,24 @@ int gb_device_count(bool plays) {
 }
 
 // notes §13
-int gb_device_channels(bool plays, int index) {
+static const tDeviceInfo * device_at(bool plays, int index) {
     uint32_t            count = 0;
     const tDeviceInfo * list  = device_list(&count);
     int                 seen  = 1;      // slot 0 is None - see gb_resolve_slot() in gbBridge.c
 
-    if (index <= 0) {
-        return 0;       // None has no channels, and 0 means "unknown" to the callers, which is right
+    for (uint32_t i = 0; (index > 0) && (i < count); i++) {
+        if ((channels_of(&list[i], plays) > 0) && (seen++ == index)) {
+            return &list[i];
+        }
     }
 
-    for (uint32_t i = 0; i < count; i++) {
-        if (channels_of(&list[i], plays) == 0) {
-            continue;
-        }
+    return NULL;
+}
 
-        if (seen == index) {
-            return (int)channels_of(&list[i], plays);
-        }
-        seen++;
-    }
+int gb_device_channels(bool plays, int index) {
+    const tDeviceInfo * device = device_at(plays, index);
 
-    return 0;
+    return (device != NULL) ? (int)channels_of(device, plays) : 0;       // 0 means "unknown" to the callers
 }
 
 void gb_device_name(bool plays, int index, char * out, unsigned long len) {
@@ -952,6 +950,14 @@ static void draw_effect_latency_row(char * buffer, unsigned long len) {
 
 static tGbOutputsView gOutputs;
 
+static struct {
+    bool   held;
+    int    statusSlot;              // whose editor: every open one draws from here
+    char   uid[DEVICE_UID_LEN];     // the list can change while it is held
+    double grabbed;
+    double y;
+}                     gOutputDrag;
+
 void gb_draw_set_outputs(const tGbOutputsView * outputs) {
     gOutputs = *outputs;
 }
@@ -981,7 +987,7 @@ static bool output_button_there(int i, tGbEdit which) {
             return (i + 1) < gOutputs.list.count;
 
         default:
-            return gb_slot_for_uid(true, gOutputs.list.entry[i].uid) < 0;   // one that is connected is only moved
+            return true;
     }
 }
 
@@ -995,13 +1001,43 @@ static bool any_output_connected(void) {
     return false;
 }
 
+static tRectangle output_row(int i) {                                 // what can be taken hold of: up to the buttons
+    return (tRectangle){{
+                            6.0, outputs_y(i) - 3.0
+                        }, {
+                            368.0, OUTPUTS_ROW_H
+                        }
+    };
+}
+
+// The row held and how far it has been taken; false: none
+static bool output_dragged(int * from, int * by) {
+    int at = (gOutputDrag.held && (gOutputDrag.statusSlot == gStatusSlot)) ? gb_outputs_find(&gOutputs.list, gOutputDrag.uid) : -1;
+
+    if (at < 0) {
+        return false;
+    }
+    int to = at + (int)lround((gOutputDrag.y - gOutputDrag.grabbed) / OUTPUTS_ROW_H);
+
+    to    = (to < 0) ? 0 : ((to >= gOutputs.list.count) ? (gOutputs.list.count - 1) : to);
+    *from = at;
+    *by   = to - at;
+    return true;
+}
+
 static void draw_outputs(const tGbStatus * status) {
     static const struct {
         tGbEdit      which;
         const char * name;
-    }    kButton[3] = {{eGbEditOutputUp, "Up"}, {eGbEditOutputDown, "Down"}, {eGbEditOutputForget, "Forget"}};
-    char text[96];
+    }          kButton[3] = {{eGbEditOutputUp, "Up"}, {eGbEditOutputDown, "Down"}, {eGbEditOutputForget, "Forget"}};
+    char       text[96];
+    tGbOutputs shown      = gOutputs.list; // while one is dragged, in the order it would be left in
+    int        from = 0, by = 0;
+    bool       dragged    = output_dragged(&from, &by);
 
+    if (dragged) {
+        (void)gb_outputs_move(&shown, from, by);
+    }
     set_rgb_colour((tRgb)GB_CAPTION_GREY);
     render_text(mainArea, (tRectangle){{20.0, outputs_y(-1)}, {0.0, OUTPUTS_TEXT_H}},
                 (gOutputs.list.count == 0) ? "Order of preference: each Device you choose is remembered here"
@@ -1009,18 +1045,30 @@ static void draw_outputs(const tGbStatus * status) {
                    : "Order of preference - the first that is connected is used"));
     tip((tRectangle){{20.0, outputs_y(-1) - 2.0}, {330.0, OUTPUTS_ROW_H * (double)(gOutputs.list.count + 1)}}, "ROW", "Order of preference");
 
-    for (int i = 0; i < gOutputs.list.count; i++) {
-        int  slot   = gb_slot_for_uid(true, gOutputs.list.entry[i].uid);
+    for (int i = 0; i < shown.count; i++) {
+        int  slot   = gb_slot_for_uid(true, shown.entry[i].uid);
         bool in_use = (slot > 0) && (slot == gb_device_slot(gDevice)) && (status != NULL) && atomic_load(&status->active);
 
+        if (dragged && (i == (from + by))) {
+            set_rgb_colour((tRgb){0.27, 0.27, 0.31});
+            render_rectangle(mainArea, output_row(i));
+        }
+
+        if (shown.count > 1) {                                        // the grip
+            set_rgb_colour((tRgb){0.42, 0.42, 0.45});
+
+            for (int line = 0; line < 3; line++) {
+                render_rectangle(mainArea, (tRectangle){{9.0, outputs_y(i) + 2.0 + (3.0 * (double)line)}, {7.0, 1.0}});
+            }
+        }
         set_rgb_colour(in_use ? (tRgb){0.45, 0.75, 0.50}
                                                          : ((slot > 0) ? (tRgb){0.92, 0.92, 0.94}
                                                                                                   : (tRgb){0.48, 0.48, 0.50}));
-        snprintf(text, sizeof(text), "%d  %.38s", i + 1, (gOutputs.list.entry[i].name[0] != '\0') ? gOutputs.list.entry[i].name : gOutputs.list.entry[i].uid);
+        snprintf(text, sizeof(text), "%d  %.38s", i + 1, (shown.entry[i].name[0] != '\0') ? shown.entry[i].name : shown.entry[i].uid);
         render_text(mainArea, (tRectangle){{20.0, outputs_y(i)}, {0.0, OUTPUTS_TEXT_H}}, text);
         render_text(mainArea, (tRectangle){{290.0, outputs_y(i)}, {0.0, OUTPUTS_TEXT_H}}, in_use ? "in use" : ((slot > 0) ? "connected" : "not connected"));
 
-        for (int b = 0; b < 3; b++) {
+        for (int b = 0; (b < 3) && !dragged; b++) {
             if (output_button_there(i, kButton[b].which)) {
                 draw_button(mainArea, output_button(i, kButton[b].which), kButton[b].name, (tRgb){0.30, 0.30, 0.33});
                 tip(draw_button_bounds(output_button(i, kButton[b].which)), "BUTTON", kButton[b].name);
@@ -1037,6 +1085,17 @@ static bool outputs_click(double x, double y, tGbEditRequest * request) {
                 request->normalized = (double)i;
                 return true;
             }
+        }
+    }
+
+    for (int i = 0; (i < gOutputs.list.count) && (gOutputs.list.count > 1); i++) {
+        if (hit(output_row(i), x, y)) {
+            gOutputDrag.held       = true;
+            gOutputDrag.statusSlot = gStatusSlot;
+            gOutputDrag.grabbed    = y;
+            gOutputDrag.y          = y;
+            snprintf(gOutputDrag.uid, sizeof(gOutputDrag.uid), "%s", gOutputs.list.entry[i].uid);
+            break;
         }
     }
 
@@ -1158,8 +1217,25 @@ void gb_draw_frame(int pixelWidth, int pixelHeight) {
     }
     stepper_row(eRowDevice, "Device", buffer);
 
-    snprintf(buffer, sizeof(buffer), "%.0f Hz",
-             gGbRates[(int)(gRate * (double)(gGbRateCount - 1) + 0.5)]);
+    {
+        int asked  = (int)gGbRates[(int)(gRate * (double)(gGbRateCount - 1) + 0.5)];
+        int actual = (status != NULL) ? atomic_load(&status->deviceRate) : 0;
+
+        int host   = (status != NULL) ? atomic_load(&status->hostRate) : 0;
+        int length = snprintf(buffer, sizeof(buffer), "%d Hz", asked);
+
+        if ((actual > 0) && (actual != asked)) {                         // notes §18, as the Buffer
+            length += snprintf(buffer + length, sizeof(buffer) - (size_t)length, "  (%s %d)", atomic_load(&status->deviceShared) ? "shared - device at" : "device gave", actual);
+        }
+
+        if ((actual > 0) && (host > 0)) {                                // notes §33
+            if (actual == host) {
+                snprintf(buffer + length, sizeof(buffer) - (size_t)length, "%s", "  -  resampled only to match clocks");
+            } else {
+                snprintf(buffer + length, sizeof(buffer) - (size_t)length, "  -  resampled %s %d", gAlign.playing ? "from" : "to", host);
+            }
+        }
+    }
     stepper_row(eRowRate, "Rate", buffer);
 
     // notes §18
@@ -1523,6 +1599,7 @@ static double step(double normalized, int count, int delta) {
 static tTrimBar gTrimBar;
 
 bool gb_draw_click(double x, double y, tGbEditRequest * request) {
+    gOutputDrag.held = false;       // a release that never came
     struct {
         tGbEdit  which;
         double * value;
@@ -1537,7 +1614,7 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
         {eGbEditMidiChannel,  &gMidiChan, GB_CHANNEL_SLOTS    },
     };
 
-    request->which = eGbEditNone;
+    request->which   = eGbEditNone;
     tooltip_pressed(true);     // a press hides the tip until the pointer moves off; no release is told of
     tooltip_pressed(false);
 
@@ -1569,7 +1646,7 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
                     break;
 
                 case eGbEditRate:
-                    request->normalized = (double)choice / (double)(gGbRateCount - 1);
+                    request->normalized = (double)gMenuRate[choice] / (double)(gGbRateCount - 1);
                     break;
 
                 case eGbEditFrames:
@@ -1667,11 +1744,16 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
                     break;
 
                 case eGbEditRate:
-                    count = gGbRateCount;
+                {
+                    const tDeviceInfo * device = device_at(gAlign.playing, gb_device_slot(gDevice));
 
-                    for (int i = 0; i < count; i++) {
-                        snprintf(gMenuLabels[i], sizeof(gMenuLabels[i]), "%.0f Hz", gGbRates[i]);
+                    for (int i = 0; i < gGbRateCount; i++) {
+                        if ((device == NULL) || device_offers_rate(device->id, gGbRates[i])) {
+                            gMenuRate[count] = i;
+                            snprintf(gMenuLabels[count++], sizeof(gMenuLabels[0]), "%.0f Hz", gGbRates[i]);
+                        }
                     }
+                }
 
                     break;
 
@@ -1924,8 +2006,24 @@ bool gb_draw_click(double x, double y, tGbEditRequest * request) {
     return false;
 }
 
-bool gb_draw_drag(double x, tGbEditRequest * request) {
+bool gb_draw_drag(double x, double y, tGbEditRequest * request) {
+    gOutputDrag.y       = y;
     request->which      = eGbEditTrim;
     request->normalized = trim_bar_at(&gTrimBar, x);
-    return gTrimBar.held;
+    return gTrimBar.held && !gOutputDrag.held;
+}
+
+bool gb_draw_holding(void) {
+    return gOutputDrag.held;
+}
+
+bool gb_draw_release(tGbEditRequest * request) {
+    int  from = 0, by = 0;
+    bool moved = output_dragged(&from, &by) && (by != 0);
+
+    gOutputDrag.held    = false;
+    request->which      = eGbEditOutputMove;
+    request->normalized = (double)from;
+    request->by         = by;
+    return moved;
 }

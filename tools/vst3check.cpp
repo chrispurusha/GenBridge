@@ -1557,6 +1557,27 @@ static void output_order_test(IPluginFactory * factory, const TUID processorCid,
         check("one chosen by hand plays", plays_within(proc, name, 6.0));
         check("and is now above the card", saved_by(comp).find(other + card) != std::string::npos);
 
+        ParamID    rateId = 0;
+        ParamValue rate   = 0.0;
+
+        if (param_value_for(ctrl, "Sample Rate", "44100 Hz", true, &rateId, &rate)) {
+            OneChange slower(rateId, rate);
+            int       ran = 0;
+
+            (void)run_play(proc, 75, kRealtime, true, &slower, &most);
+
+            for (int i = 0; (i < 30) && (ran != 44100); i++) {
+                (void)run_play(proc, 75, kRealtime, true, nullptr, &most);
+
+                const tGbStatus * now = status_playing(name);
+
+                ran = (now != nullptr) ? atomic_load(&now->deviceRate) : 0;
+            }
+            check("a Rate chosen while it plays is what the device runs at", ran == 44100);
+        } else {
+            check("the Rate can be chosen", false);
+        }
+
         OneChange off(id, none);
 
         (void)run_play(proc, 900, kRealtime, true, &off, &most);

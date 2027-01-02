@@ -332,5 +332,15 @@ release is told of. Help > Tooltips or the `?` key turns them off; kept in the p
 ## 32. The order of preference (2027-01-02)
 
 Below the figures, playing out only: the effect's canvas is as tall as the instrument's and was empty there. Eight rows fit, which is
-`GB_OUTPUTS_MAX`. The buttons are not parameters, so they go to the bridge, not through the host. Forget is there only for a device
-that is not connected: forgetting the one in use would have to mean moving the sound.
+`GB_OUTPUTS_MAX`. The buttons are not parameters, so they go to the bridge, not through the host. Forget is on every row
+(the owner, 2027-01-02): of the one in use, it moves the sound (gbBridge notes §81).
+
+A row can be dragged too. The list is drawn in the order it would be left in, and the bridge is told once, on release: told at every
+step, it would open each device passed on the way. The row is held by its UID, as the list can change under it.
+
+## 33. How it is resampled (2027-01-02)
+
+The Rate menu lists only the rates the device has (`device_offers_rate()`), and the row says how the sound is resampled. At the
+same rate as the host's the resampler still runs, as two separate clocks are never quite equal, so the row never says "not resampled" (the
+owner, 2027-01-02). Measured on the resampler itself at 30 ppm, a sine at 0.5: what is not the sine is 98 dB or more below it, at 48 to
+48 kHz and at 44.1 to 48 kHz alike; the level is flat to 19 kHz, and 0.65 dB down at 20 kHz when the host is at 44.1 kHz.

@@ -312,6 +312,7 @@ struct tGbBridge {
     tGbOutputs      outputs;
     _Atomic bool    outputsFollow;             // false: None was chosen
     _Atomic bool    outputsMoved;              // the order changed by hand, so act on it at once
+    _Atomic bool    outputForgotten;           // one was taken off the list; it may be the one in use
     _Atomic bool    outputReturned;            // a more preferred one is back, and the host is playing
     _Atomic bool    outputChosen;              // the slot wanted is one picked by hand
     _Atomic bool    deviceAsked;               // something was asked for, not only looked at

@@ -897,6 +897,10 @@ static void gb_on_edit(void * user, const tGbEditRequest * request) {
             gb_bridge_output_move(g->bridge, (int)request->normalized, (request->which == eGbEditOutputUp) ? -1 : 1);
             return;
 
+        case eGbEditOutputMove:
+            gb_bridge_output_move(g->bridge, (int)request->normalized, request->by);
+            return;
+
         case eGbEditOutputForget:
             gb_bridge_output_forget(g->bridge, (int)request->normalized);
             return;
@@ -970,12 +974,12 @@ static void gb_panel_frame(void * user, int pixelWidth, int pixelHeight) {
     gb_draw_frame(pixelWidth, pixelHeight);
 }
 
-// True when it took hold of something a drag moves: the Trim bar
+// True when it took hold of something a drag moves: the Trim bar, or a row of the order of preference
 static bool gb_panel_press(void * user, double x, double y) {
     tGbEditRequest request;
 
     if (gb_draw_click(x, y, &request) == false) {
-        return false;
+        return gb_draw_holding();
     }
     gb_on_edit(user, &request);
     return request.which == eGbEditTrim;
@@ -989,9 +993,18 @@ static bool gb_panel_keeps_pointer(void * user) {
 static void gb_panel_drag(void * user, double x, double y) {
     tGbEditRequest request;
 
+    if (gb_draw_drag(x, y, &request)) {
+        gb_on_edit(user, &request);
+    }
+}
+
+static void gb_panel_release(void * user, double x, double y) {
+    tGbEditRequest request;
+
+    (void)x;
     (void)y;
 
-    if (gb_draw_drag(x, &request)) {
+    if (gb_draw_release(&request)) {
         gb_on_edit(user, &request);
     }
 }
@@ -1004,6 +1017,7 @@ static const tSynthLibPanel gPanelEffect     = {
     .press        = gb_panel_press,
     .keepsPointer = gb_panel_keeps_pointer,
     .dragTo       = gb_panel_drag,
+    .release      = gb_panel_release,
     .pointer      = gb_draw_set_mouse,
     .key          = gb_draw_key,
     .menuActive   = gb_draw_menu_active,
@@ -1017,6 +1031,7 @@ static const tSynthLibPanel gPanelInstrument = {
     .press        = gb_panel_press,
     .keepsPointer = gb_panel_keeps_pointer,
     .dragTo       = gb_panel_drag,
+    .release      = gb_panel_release,
     .pointer      = gb_draw_set_mouse,
     .key          = gb_draw_key,
     .menuActive   = gb_draw_menu_active,

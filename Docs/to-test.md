@@ -201,5 +201,8 @@ Confirmed -> delete the line. Check failed -> move it to todo.md.
 - [ ] **Order of preference, playing out (2027-01-02).** Docs/playing-out.md, "More than one device"; gbBridge notes §81. In Live: choose the card, then the headphones or speakers, and
   move the card Up. Unplug it while playing: the other takes over. Plug it back: nothing moves until Live stops, then the card plays. Save, reopen with and without the card. Checked so
   far only from `tools/vst3check --order`, with a made-up device over the Mac's speakers.
+- [ ] **Dragging a row of the order of preference (2027-01-02).** gbDraw notes §32. Checked only in `tools/vst3host --drag`: in Live, drag one over another while playing, in the VST3 and the Audio Unit.
+- [ ] **Forget on every device (2027-01-02).** gbBridge notes §81. Checked only in `tools/vst3host`: in Live, forget the one in use while playing (the next takes over), and the last one left (the mix goes to Live's own device); save and reopen.
+- [ ] **Rate: only what the device has, and how it is resampled (2027-01-02).** gbDraw notes §33. On the QU-24 it should list 48000 alone, and say "resampled from 44100" with Live at 44.1 kHz, and "resampled only to match clocks" at 48.
 - [ ] **The Trim bars (2027-01-02).** GenBridge and GenBridge Monitor: no snap near 0 dB; double-click goes to 0 dB; a drag can run past the ends. In Live, does a double-click on the plug-in's
   Trim still reach it, and is the drag recorded as automation?

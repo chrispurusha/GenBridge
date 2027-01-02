@@ -687,6 +687,10 @@ other connected ones, or when None was picked, which holds until something else 
 **A more preferred one that is back waits for the host to stop**, as a move is a gap. `hostPlaying` is the transport's;
 `gb_bridge_transport()` asks for another look when it goes off. A change made with Up or Down acts at once.
 
+**Forgetting the one in use** lets go of its name too (`gb_let_go_of_forgotten()`), or it would be waited for and opened again. The next
+connected one is then taken at once, playing or not. With none connected the slot is None; with nothing left in the list it is saved as
+None, as a project without a list starts from this Mac's. Forgetting any other moves nothing.
+
 **Another device coming or going does not touch the one in use.** The list change used to close and open the device whatever it
 was about. In this role `deviceAsked` tells a request (a rate, a buffer) from a look, and a look that ends at the device that
 is open, by its CoreAudio id, changes nothing. A device that came back has a new id, so it is opened again. Capture still reopens.

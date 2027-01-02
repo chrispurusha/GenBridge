@@ -41,6 +41,7 @@ Start with the first. It needs nothing installed beyond the plug-in. Use one way
 What to look at:
 
 - **Delay** is how much later the sound leaves the card than it reaches GenBridge. A smaller **Buffer** makes it shorter.
+- **Rate** lists the rates the device has, and says how the sound is resampled. With Live at another rate it is converted from that. At the same rate it is still resampled, by a few millionths, as the two run on separate clocks.
 - **under** and **resync** should stay at 0. If they climb, choose a larger Buffer.
 - **drift** is how far apart the two clocks run. Tens are normal, and are corrected.
 
@@ -54,11 +55,11 @@ Hardware inputs come in the same way, the other way round: a **GenBridge** on an
 
 Every **Device** you choose is remembered at the bottom of the panel, and GenBridge plays out of the first that is connected. So with a card in the studio and headphones on the move, the same project finds its way.
 
-- Choosing a Device puts it above every other connected one. **Up** and **Down** change the order, at once, even while playing.
+- Choosing a Device puts it above every other connected one. Drag one up or down to change the order, or use **Up** and **Down**. It takes effect when you let go, even while playing.
 - When the one in use is unplugged, the next takes over within a second.
 - When a more preferred one is back, it is taken as soon as you stop Live, so the sound is never moved while you play.
 - Only devices you have chosen are in the list: one you never chose is never used. Up to eight are kept.
-- Each keeps its own Rate, Buffer, Output and Trim. **Forget** takes one that is not connected off the list.
+- Each keeps its own Rate, Buffer, Output and Trim. **Forget** takes one off the list. If it is the one in use, the next that is connected takes over at once; if there is none, the mix goes to Live's own device.
 - A project keeps its own order. A new GenBridge starts with the last one used.
 - To play out of nothing, choose *None*.
 
